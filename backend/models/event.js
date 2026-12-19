@@ -73,7 +73,54 @@ const eventSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
-
+    schedule: {
+      day: {
+        type: Number,
+        min: 1,
+        max: 3,
+        default: null
+      },
+      venue: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Venue",
+        default: null
+      },
+      startsAt: {
+        type: Date,
+        default: null
+      },
+      endsAt: {
+        type: Date,
+        default: null
+      },
+      judges: [{
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User"
+      }]
+    },
+    scheduleVersion: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    evaluationRevision: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    cancelledAt: {
+      type: Date,
+      default: null
+    },
+    attendanceOpenedAt: {
+      type: Date,
+      default: null
+    },
+    cancellationReason: {
+      type: String,
+      trim: true,
+      default: ""
+    },
     queueRevision: {
       type: Number,
       default: 0,
@@ -85,6 +132,7 @@ const eventSchema = new mongoose.Schema(
 
 eventSchema.index({ organizer: 1, format: 1, isPublished: 1 });
 eventSchema.index({ openingTime: 1, closingTime: 1 });
+eventSchema.index({ "schedule.venue": 1, "schedule.startsAt": 1, "schedule.endsAt": 1 });
 
 const Event = mongoose.model("Event", eventSchema);
 

@@ -50,7 +50,14 @@ export const getMyRegistrations = async (req, res) => {
         { participant: req.user._id }
       ]
     })
-      .populate("event", "eventCode title format fee capacity openingTime closingTime")
+    .populate({
+      path: "event",
+      select: "eventCode title format fee capacity openingTime closingTime schedule.day schedule.venue schedule.startsAt schedule.endsAt scheduleVersion cancelledAt",
+      populate: {
+        path: "schedule.venue",
+        select: "code name"
+      }
+    })
       .populate("team", "name captain")
       .populate("captain", "name email")
       .populate("members.user", "name email university academicDivision")

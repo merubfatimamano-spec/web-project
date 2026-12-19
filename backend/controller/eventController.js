@@ -1,9 +1,13 @@
 
+import mongoose from "mongoose";
 import Event from "../models/event.js";
 import Festival from "../models/festival.js";
 import Registration from "../models/Registration.js";
 import User from "../models/users.js";
+import Venue from "../models/Venue.js";
+import RankingVersion from "../models/RankingVersion.js";
 import { inTransaction } from "../services/registrationService.js";
+import { getScheduledSeatDemand } from "../utils/schedulingRules.js";
 import {
   getEventState,
   hasMinutePrecision,
@@ -80,6 +84,25 @@ const validateWorkshopLimit = async (
 
 const eventOperationError = (status, message) =>
   Object.assign(new Error(message), { status });
+
+const getPublicEvent = (event) => {
+  const result = event.toObject();
+  const venue = result.schedule?.venue;
+  result.isScheduled = Boolean(venue);
+  result.schedule = venue
+    ? {
+        day: result.schedule.day,
+        venue,
+        startsAt: result.schedule.startsAt,
+        endsAt: result.schedule.endsAt,
+        version: result.scheduleVersion
+      }
+    : null;
+  return result;
+};
+
+const getPublicEventState = (event, festivalClock) =>
+  event.cancelledAt ? "Cancelled" : getEventState(event, festivalClock);
 
 // Create event
 export const createEvent = async (req, res) => {
@@ -213,6 +236,8 @@ export const getEvents = async (req, res) => {
       search = "",
       format,
       state,
+      day,
+      venue,
       sortBy,
       order = "asc",
       page = 1
@@ -237,10 +262,26 @@ export const getEvents = async (req, res) => {
 
     if (
       state &&
-      !["Open", "Closed", "Upcoming"].includes(state)
+      !["Open", "Closed", "Upcoming", "Cancelled"].includes(state)
     ) {
       return res.status(400).json({
         message: "Invalid event state."
+      });
+    }
+
+    let dayNumber;
+    if (day !== undefined) {
+      dayNumber = Number(day);
+      if (!Number.isInteger(dayNumber) || dayNumber < 1 || dayNumber > 3) {
+        return res.status(400).json({
+          message: "Festival day must be 1, 2 or 3."
+        });
+      }
+    }
+
+    if (venue !== undefined && !mongoose.isValidObjectId(venue)) {
+      return res.status(400).json({
+        message: "Invalid venue ID."
       });
     }
 
@@ -262,16 +303,19 @@ export const getEvents = async (req, res) => {
     const filter = { isPublished: true };
 
     if (format) filter.format = format;
+    if (dayNumber !== undefined) filter["schedule.day"] = dayNumber;
+    if (venue) filter["schedule.venue"] = venue;
 
     const events = await Event.find(filter)
-      .populate("organizer", "name");
+      .populate("organizer", "name")
+      .populate("schedule.venue", "code name seatCapacity");
     const registrationStats = await getRegistrationStats(
       events.map((event) => event._id)
     );
 
     let result = events.map((event) => ({
-      ...event.toObject(),
-      state: getEventState(event, festival.festivalClock),
+      ...getPublicEvent(event),
+      state: getPublicEventState(event, festival.festivalClock),
       ...(registrationStats.get(String(event._id)) || {
         occupancy: 0,
         queueSize: 0
@@ -294,7 +338,8 @@ export const getEvents = async (req, res) => {
       const stateOrder = {
         Open: 1,
         Closed: 2,
-        Upcoming: 3
+        Upcoming: 3,
+        Cancelled: 4
       };
 
       result.sort((a, b) => {
@@ -354,7 +399,9 @@ export const getEventByCode = async (req, res) => {
     const event = await Event.findOne({
       eventCode: req.params.code.toUpperCase(),
       isPublished: true
-    }).populate("organizer", "name");
+    })
+      .populate("organizer", "name")
+      .populate("schedule.venue", "code name seatCapacity");
 
     if (!event) {
       return res.status(404).json({
@@ -369,8 +416,8 @@ export const getEventByCode = async (req, res) => {
     };
 
     res.status(200).json({
-      event,
-      state: getEventState(event, festival.festivalClock),
+      event: getPublicEvent(event),
+      state: getPublicEventState(event, festival.festivalClock),
       ...stats,
       vacancies: Math.max(0, event.capacity - stats.occupancy)
     });
@@ -405,11 +452,14 @@ export const getMyEvents = async (req, res) => {
       ];
     }
 
-    const events = await Event.find(filter);
+    const events = await Event.find(filter)
+      .populate("schedule.venue", "code name seatCapacity");
 
     const result = events.map((event) => ({
       ...event.toObject(),
-      state: event.isPublished
+      state: event.cancelledAt
+        ? "Cancelled"
+        : event.isPublished
         ? getEventState(event, festival.festivalClock)
         : "Draft"
     }));
@@ -436,7 +486,9 @@ export const getAllEventsForAdmin = async (req, res) => {
 
     const result = events.map((event) => ({
       ...event.toObject(),
-      state: event.isPublished && festival?.isConfigured
+      state: event.cancelledAt
+        ? "Cancelled"
+        : event.isPublished && festival?.isConfigured
         ? getEventState(event, festival.festivalClock)
         : "Draft"
     }));
@@ -459,6 +511,12 @@ export const updateEvent = async (req, res) => {
     const event = await inTransaction(async (session) => {
       const currentEvent = await Event.findById(req.params.id).session(session);
       if (!currentEvent) throw eventOperationError(404, "Event not found.");
+      if (currentEvent.cancelledAt) {
+        throw eventOperationError(409, "A cancelled event cannot be edited.");
+      }
+      if (await RankingVersion.exists({ event: currentEvent._id }).session(session)) {
+        throw eventOperationError(409, "An event cannot be edited after results are published.");
+      }
       if (
         req.user.role !== "admin" &&
         currentEvent.organizer.toString() !== req.user._id.toString()
@@ -541,6 +599,28 @@ export const updateEvent = async (req, res) => {
 
       const candidateFormat = updatedValues.format || currentEvent.format;
       if (
+        currentEvent.schedule?.venue &&
+        candidateFormat !== currentEvent.format
+      ) {
+        throw eventOperationError(
+          400,
+          "A scheduled event's format cannot be changed."
+        );
+      }
+      if (currentEvent.schedule?.venue) {
+        const venue = await Venue.findById(currentEvent.schedule.venue).session(session);
+        const seatDemand = getScheduledSeatDemand(
+          candidateFormat,
+          Number(updatedValues.capacity ?? currentEvent.capacity)
+        );
+        if (!venue || seatDemand > venue.seatCapacity) {
+          throw eventOperationError(
+            400,
+            "The event capacity exceeds its scheduled venue's seat capacity."
+          );
+        }
+      }
+      if (
         currentEvent.isPublished &&
         (currentEvent.format === "Workshop" || candidateFormat === "Workshop")
       ) {
@@ -583,6 +663,9 @@ export const publishEvent = async (req, res) => {
     const event = await inTransaction(async (session) => {
       const currentEvent = await Event.findById(req.params.id).session(session);
       if (!currentEvent) throw eventOperationError(404, "Event not found.");
+      if (currentEvent.cancelledAt) {
+        throw eventOperationError(409, "A cancelled event cannot be published.");
+      }
       if (
         req.user.role !== "admin" &&
         currentEvent.organizer.toString() !== req.user._id.toString()
@@ -657,6 +740,12 @@ export const unpublishEvent = async (req, res) => {
     const event = await inTransaction(async (session) => {
       const currentEvent = await Event.findById(req.params.id).session(session);
       if (!currentEvent) throw eventOperationError(404, "Event not found.");
+      if (currentEvent.cancelledAt) {
+        throw eventOperationError(409, "A cancelled event cannot be unpublished.");
+      }
+      if (await RankingVersion.exists({ event: currentEvent._id }).session(session)) {
+        throw eventOperationError(409, "An event cannot be unpublished after results are published.");
+      }
       if (
         req.user.role !== "admin" &&
         currentEvent.organizer.toString() !== req.user._id.toString()

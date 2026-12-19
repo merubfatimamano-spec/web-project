@@ -143,6 +143,7 @@ export default function App() {
         <nav className={`nav-links ${menuOpen ? "nav-open" : ""}`}>
           <Link to="/" onClick={closeMenu}>Home</Link>
           <Link to="/events" onClick={closeMenu}>Events</Link>
+          <Link to="/results" onClick={closeMenu}>Results</Link>
           {!user && (
             <>
               <Link to="/register" onClick={closeMenu}>Register</Link>
@@ -169,7 +170,12 @@ export default function App() {
               <Link to="/users" onClick={closeMenu}>Users</Link>
             </>
           )}
-          {user?.role === "judge" && <span className="nav-identity">Judge: {user.name}</span>}
+          {user?.role === "judge" && (
+            <>
+              <Link to="/judge/dashboard" onClick={closeMenu}>Judge Dashboard</Link>
+              <span className="nav-identity">Judge: {user.name}</span>
+            </>
+          )}
           {user && <button className="signout-button" type="button" onClick={signOut}>Sign Out</button>}
         </nav>
       </header>
@@ -179,6 +185,7 @@ export default function App() {
           <Route path="/" element={<Home user={user} />} />
           <Route path="/events" element={<Events />} />
           <Route path="/events/:code" element={<EventDetails user={user} />} />
+          <Route path="/results" element={<PublicResults />} />
           <Route path="/login" element={<SignIn setUser={setUser} />} />
           <Route path="/signin" element={<SignIn setUser={setUser} />} />
           <Route path="/register" element={<Register setUser={setUser} />} />
@@ -205,6 +212,10 @@ export default function App() {
           <Route
             path="/organizer/events"
             element={<Protected roles={["organizer"]} user={user}><ManageEvents /></Protected>}
+          />
+          <Route
+            path="/judge/dashboard"
+            element={<Protected roles={["judge"]} user={user}><JudgeDashboard /></Protected>}
           />
           <Route
             path="/admin/dashboard"
@@ -317,12 +328,15 @@ function Home({ user }) {
 function Events() {
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState(null);
+  const [venues, setVenues] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   const search = params.get("search") || "";
   const format = params.get("format") || "";
   const state = params.get("state") || "";
+  const day = params.get("day") || "";
+  const venue = params.get("venue") || "";
   const sortBy = params.get("sortBy") || "";
   const order = params.get("order") || "asc";
   const page = params.get("page") || "1";
@@ -336,6 +350,8 @@ function Events() {
     if (search.trim()) query.set("search", search.trim());
     if (format) query.set("format", format);
     if (state) query.set("state", state);
+    if (day) query.set("day", day);
+    if (venue) query.set("venue", venue);
     if (sortBy) query.set("sortBy", sortBy);
     if (sortBy) query.set("order", order);
     if (page) query.set("page", page);
@@ -348,7 +364,17 @@ function Events() {
     return () => {
       active = false;
     };
-  }, [search, format, state, sortBy, order, page]);
+  }, [search, format, state, day, venue, sortBy, order, page]);
+
+  useEffect(() => {
+    let active = true;
+    api("/api/venues")
+      .then((result) => active && setVenues(result.venues))
+      .catch(() => active && setVenues([]));
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function updateFilter(name, value) {
     const next = new URLSearchParams(params);
@@ -398,6 +424,24 @@ function Events() {
           </select>
         </label>
         <label>
+          Festival Day
+          <select value={day} onChange={(event) => updateFilter("day", event.target.value)}>
+            <option value="">All Days</option>
+            <option value="1">Day 1</option>
+            <option value="2">Day 2</option>
+            <option value="3">Day 3</option>
+          </select>
+        </label>
+        <label>
+          Venue
+          <select value={venue} onChange={(event) => updateFilter("venue", event.target.value)}>
+            <option value="">All venues</option>
+            {venues.map((item) => (
+              <option value={item._id} key={item._id}>{item.code} — {item.name}</option>
+            ))}
+          </select>
+        </label>
+        <label>
           Sort
           <select value={sortBy} onChange={(event) => updateFilter("sortBy", event.target.value)}>
             <option value="">Default State Order</option>
@@ -435,6 +479,7 @@ function Events() {
                     <th>Code</th>
                     <th>Title</th>
                     <th>Format</th>
+                    <th>Festival Session</th>
                     <th>Fee</th>
                     <th>Closing Time</th>
                     <th>Vacancies</th>
@@ -448,6 +493,9 @@ function Events() {
                       <td><Link className="table-code" to={`/events/${event.eventCode}`}>{event.eventCode}</Link></td>
                       <td><strong>{event.title}</strong></td>
                       <td><span className="format-chip">{event.format}</span></td>
+                      <td>{event.schedule
+                        ? `Day ${event.schedule.day} · ${event.schedule.venue?.name} · ${formatDate(event.schedule.startsAt)}`
+                        : "Unscheduled"}</td>
                       <td>PKR {event.fee}</td>
                       <td>{formatDate(event.closingTime)}</td>
                       <td>{Math.max(0, event.capacity - event.occupancy)}</td>
@@ -606,9 +654,17 @@ function EventDetails({ user }) {
             <span className={`state-chip state-${data.state.toLowerCase()}`}>{data.state}</span>
           </div>
           <p className="detail-description">{event.description}</p>
+          {event.cancelledAt && (
+            <div className="alert alert-error">
+              Event cancelled: {event.cancellationReason || "No reason provided."}
+            </div>
+          )}
           <dl className="detail-grid">
             <div><dt>Format</dt><dd>{event.format}</dd></div>
             <div><dt>Capacity</dt><dd>{event.capacity}</dd></div>
+            <div><dt>Festival Session</dt><dd>{event.schedule
+              ? `Day ${event.schedule.day}, ${event.schedule.venue?.name} · ${formatDate(event.schedule.startsAt)}–${formatDate(event.schedule.endsAt)}`
+              : "Unscheduled"}</dd></div>
             <div><dt>Entry Fee</dt><dd>PKR {event.fee}</dd></div>
             <div><dt>Opening Time</dt><dd>{formatDate(event.openingTime)}</dd></div>
             <div><dt>Closing Time</dt><dd>{formatDate(event.closingTime)}</dd></div>
@@ -691,6 +747,7 @@ function SignIn({ setUser }) {
       if (data.user.role === "participant") navigate("/participant/dashboard");
       else if (data.user.role === "organizer") navigate("/organizer/dashboard");
       else if (data.user.role === "admin") navigate("/admin/dashboard");
+      else if (data.user.role === "judge") navigate("/judge/dashboard");
       else navigate("/");
     } catch (err) {
       setError(err.message);
@@ -850,6 +907,16 @@ function ParticipantDashboard() {
   const confirmedEntries =
     registrations?.registrations.filter((item) => item.status === "confirmed").length || 0;
   const remainingAllowance = Math.max(0, 4 - confirmedEntries);
+  const allRegistrations = registrations?.registrations || [];
+  const confirmedSessions = allRegistrations
+    .filter((item) => item.status === "confirmed" && item.event?.schedule?.startsAt)
+    .sort((left, right) =>
+      new Date(left.event.schedule.startsAt) - new Date(right.event.schedule.startsAt)
+    );
+  const waitingEntries = allRegistrations.filter((item) => item.status === "waiting");
+  const unscheduledEntries = allRegistrations.filter(
+    (item) => item.status === "confirmed" && !item.event?.schedule?.startsAt
+  );
 
   return (
     <section>
@@ -902,6 +969,55 @@ function ParticipantDashboard() {
               ))}
             </div>
           )}
+          <div className="section-heading"><h2>Confirmed Sessions</h2></div>
+          {confirmedSessions.length === 0 ? (
+            <EmptyState text="No scheduled confirmed sessions." />
+          ) : (
+            <div className="card-grid">
+              {confirmedSessions.map((item) => (
+                <div className="event-card" key={item._id}>
+                  <span className="event-code">{item.event.eventCode}</span>
+                  <h3>{item.event.title}</h3>
+                  <p><span>Session</span><strong>
+                    Day {item.event.schedule.day} · {item.event.schedule.venue?.name} · {formatDate(item.event.schedule.startsAt)}
+                  </strong></p>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="section-heading"><h2>Waiting Commitments</h2></div>
+          {waitingEntries.length === 0 ? (
+            <EmptyState text="No waiting-list entries." />
+          ) : (
+            <div className="card-grid">
+              {waitingEntries.map((item) => (
+                <div className="event-card" key={item._id}>
+                  <span className="event-code">{item.event?.eventCode}</span>
+                  <h3>{item.event?.title}</h3>
+                  <p><span>Status</span><strong>Waiting</strong></p>
+                  {item.event?.schedule?.startsAt && (
+                    <p><span>Session</span><strong>
+                      Day {item.event.schedule.day} · {item.event.schedule.venue?.name} · {formatDate(item.event.schedule.startsAt)}
+                    </strong></p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="section-heading"><h2>Unscheduled Commitments</h2></div>
+          {unscheduledEntries.length === 0 ? (
+            <EmptyState text="No confirmed commitments are waiting for a schedule." />
+          ) : (
+            <div className="card-grid">
+              {unscheduledEntries.map((item) => (
+                <div className="event-card" key={item._id}>
+                  <span className="event-code">{item.event?.eventCode}</span>
+                  <h3>{item.event?.title}</h3>
+                  <p><span>Status</span><strong>Confirmed · Unscheduled</strong></p>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="section-heading"><h2>My Registrations</h2></div>
           {!registrations || registrations.registrations.length === 0 ? (
             <EmptyState text="No registrations yet." />
@@ -945,6 +1061,8 @@ function ParticipantDashboard() {
               ))}
             </div>
           )}
+          <ParticipantFinance />
+          <ParticipantCompetitionResults entries={registrations?.registrations || []} />
         </>
       ) : <EmptyState text="Participant dashboard is not available." />}
     </section>
@@ -1283,6 +1401,266 @@ function Notifications() {
   );
 }
 
+function ParticipantFinance() {
+  const [statements, setStatements] = useState([]);
+  const [references, setReferences] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await api("/api/finance/statements");
+      setStatements(result.statements);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function submitPayment(statement) {
+    const reference = references[statement.invoice._id]?.trim();
+    if (!reference) {
+      setError("Enter a payment reference.");
+      return;
+    }
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
+    try {
+      await api(`/api/finance/entries/${statement.entry._id}/payments`, {
+        method: "POST",
+        body: JSON.stringify({
+          amount: statement.invoice.outstandingBalance,
+          reference
+        })
+      });
+      setSuccess("Payment submitted for admin review.");
+      setReferences({ ...references, [statement.invoice._id]: "" });
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div>
+      <div className="section-heading"><h2>Invoices and Statements</h2></div>
+      <Alert error={error} success={success} />
+      {loading ? <Loading /> : statements.length === 0 ? (
+        <EmptyState text="No invoices are available for your entries." />
+      ) : (
+        <div className="card-grid">
+          {statements.map((statement) => {
+            const { invoice, entry } = statement;
+            return (
+              <article className="event-card" key={invoice._id}>
+                <span className="event-code">{statement.entry?.event?.eventCode}</span>
+                <h3>{statement.entry?.event?.title}</h3>
+                <p><span>Original fee</span><strong>PKR {invoice.originalFee}</strong></p>
+                <p><span>Discount</span><strong>PKR {invoice.discountAmount}</strong></p>
+                <p><span>Final charge</span><strong>PKR {invoice.amountDue}</strong></p>
+                <p><span>Verified</span><strong>PKR {invoice.verifiedAmount}</strong></p>
+                <p><span>Outstanding</span><strong>PKR {invoice.outstandingBalance}</strong></p>
+                <p><span>Refund entitlement / paid / due</span><strong>
+                  PKR {invoice.refundEntitlement} / {invoice.refundsPaid} / {statement.refundStillDue}
+                </strong></p>
+                {entry?.status === "confirmed" && invoice.outstandingBalance > 0 && (
+                  <>
+                    <label>
+                      Simulated payment reference
+                      <input
+                        value={references[invoice._id] || ""}
+                        onChange={(event) => setReferences({
+                          ...references,
+                          [invoice._id]: event.target.value
+                        })}
+                        required
+                      />
+                    </label>
+                    <button
+                      className="button"
+                      type="button"
+                      disabled={submitting || !(references[invoice._id] || "").trim()}
+                      onClick={() => submitPayment(statement)}
+                    >
+                      Submit PKR {invoice.outstandingBalance}
+                    </button>
+                  </>
+                )}
+                {statement.payments.map((payment) => (
+                  <p key={payment._id}>
+                    <span>Payment · {payment.reference}</span>
+                    <strong>{payment.status} · PKR {payment.amount}</strong>
+                  </p>
+                ))}
+                {statement.refunds.map((refund) => (
+                  <p key={refund._id}>
+                    <span>Refund · {refund.transactionId}</span>
+                    <strong>PKR {refund.amount}</strong>
+                  </p>
+                ))}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ParticipantCompetitionResults({ entries }) {
+  const [statuses, setStatuses] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function load() {
+    const competitions = [...new Map(
+      entries
+        .filter((entry) => entry.registrationType === "Competition" && entry.event?._id)
+        .map((entry) => [String(entry.event._id), entry.event])
+    ).values()];
+    if (competitions.length === 0) {
+      setStatuses([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const results = await Promise.all(competitions.map(async (event) => {
+        try {
+          return await api(`/api/competitions/${event._id}/my-status`);
+        } catch (err) {
+          return { event, error: err.message };
+        }
+      }));
+      setStatuses(results);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, [entries]);
+
+  return (
+    <div>
+      <div className="section-heading"><h2>Competition Eligibility and Results</h2></div>
+      <Alert error={error} />
+      {loading ? <Loading /> : statuses.length === 0 ? (
+        <EmptyState text="No competition results to display." />
+      ) : (
+        <div className="card-grid">
+          {statuses.map((status) => status.error ? (
+            <article className="event-card" key={status.event?._id}>
+              <p>{status.event?.title}</p>
+              <p>{status.error}</p>
+            </article>
+          ) : (
+            <ParticipantCompetitionStatus
+              key={status.entryId}
+              status={status}
+              onUpdated={load}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ParticipantCompetitionStatus({ status, onUpdated }) {
+  const [criterion, setCriterion] = useState("design");
+  const [grounds, setGrounds] = useState("");
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submitAppeal(event) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
+    try {
+      await api(`/api/competitions/${status.event._id}/appeals`, {
+        method: "POST",
+        body: JSON.stringify({ criterion, grounds })
+      });
+      setSuccess("Appeal submitted.");
+      setGrounds("");
+      await onUpdated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <article className="event-card">
+      <span className="event-code">{status.event.eventCode}</span>
+      <h3>{status.event.title}</h3>
+      <p><span>Team</span><strong>{status.teamName || "Competition entry"}</strong></p>
+      {status.eligibility ? (
+        <p><span>Eligibility</span><strong>{status.eligibility.eligible ? "Qualified" : status.eligibility.reasons.join(" ")}</strong></p>
+      ) : <p><span>Eligibility</span><strong>Attendance is not finalized yet.</strong></p>}
+      {status.result ? (
+        <>
+          <p><span>Published rank</span><strong>#{status.result.rank} · Version {status.result.version}</strong></p>
+          <p><span>Displayed score</span><strong>{status.result.total}</strong></p>
+          <p><span>Design / Execution / Impact</span><strong>
+            {status.result.scores.design} / {status.result.scores.execution} / {status.result.scores.impact}
+          </strong></p>
+          <Link to="/results">Browse published results</Link>
+        </>
+      ) : <p><span>Results</span><strong>Not published.</strong></p>}
+      {status.appeal && (
+        <>
+          <p><span>Appeal</span><strong>{status.appeal.status}</strong></p>
+          {status.appeal.decisions?.at(-1)?.reason && (
+            <p><span>Decision reason</span><strong>{status.appeal.decisions.at(-1).reason}</strong></p>
+          )}
+        </>
+      )}
+      <Alert error={error} success={success} />
+      {status.isCaptain && status.result && !status.appeal && status.appealOpen && (
+        <form className="form-grid" onSubmit={submitAppeal}>
+          <label>
+            Appeal criterion
+            <select value={criterion} onChange={(event) => setCriterion(event.target.value)}>
+              <option value="design">Design</option>
+              <option value="execution">Execution</option>
+              <option value="impact">Impact</option>
+            </select>
+          </label>
+          <label>
+            Written grounds
+            <textarea value={grounds} onChange={(event) => setGrounds(event.target.value)} required />
+          </label>
+          <button className="button" type="submit" disabled={submitting}>
+            {submitting ? "Submitting..." : "Submit Appeal"}
+          </button>
+        </form>
+      )}
+      {status.isCaptain && status.result && !status.appeal && !status.appealOpen && (
+        <p><span>Appeal window</span><strong>
+          Closed {status.appealWindowEndsAt ? formatDate(status.appealWindowEndsAt) : ""}
+        </strong></p>
+      )}
+    </article>
+  );
+}
+
 function OrganizerDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1320,9 +1698,700 @@ function OrganizerDashboard() {
               </div>
             ))}
           </div>
+          <OrganizerAttendance />
+          <OrganizerCompetitionResults />
         </>
       ) : <EmptyState text="Organizer dashboard is not available." />}
     </section>
+  );
+}
+
+function OrganizerAttendance() {
+  const [events, setEvents] = useState([]);
+  const [festivalClock, setFestivalClock] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([api("/api/events/my-events"), api("/api/home")])
+      .then(([eventData, home]) => {
+        if (!active) return;
+        const clock = home.festival.festivalClock;
+        setEvents(eventData.events.filter((event) =>
+          event.isPublished &&
+          !event.cancelledAt &&
+          event.schedule?.venue &&
+          new Date(clock) >= new Date(event.closingTime)
+        ));
+        setFestivalClock(clock);
+      })
+      .catch((err) => active && setError(err.message))
+      .finally(() => active && setLoading(false));
+    return () => { active = false; };
+  }, []);
+
+  return (
+    <div>
+      <div className="section-heading"><h2>Attendance Management</h2></div>
+      <Alert error={error} />
+      {loading ? <Loading /> : events.length === 0 ? (
+        <EmptyState text="No scheduled events have closed registration yet." />
+      ) : (
+        <div className="card-grid">
+          {events.map((event) => (
+            <AttendanceEditor key={event._id} event={event} festivalClock={festivalClock} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AttendanceEditor({ event, festivalClock }) {
+  const [attendance, setAttendance] = useState(undefined);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const registrationClosed = festivalClock && new Date(festivalClock) >= new Date(event.closingTime);
+
+  async function load() {
+    setError("");
+    try {
+      const result = await api(`/api/events/${event._id}/attendance`);
+      setAttendance(result.attendance);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, [event._id]);
+
+  async function open() {
+    setSubmitting(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api(`/api/events/${event._id}/attendance`, { method: "POST", body: "{}" });
+      setSuccess("Attendance opened and roster fixed.");
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function setDecision(entryId, memberId, present) {
+    setAttendance((current) => ({
+      ...current,
+      entries: current.entries.map((entry) => String(entry.entry) === String(entryId)
+        ? {
+            ...entry,
+            members: entry.members.map((member) =>
+              String(member.user?._id || member.user) === String(memberId)
+                ? { ...member, present }
+                : member
+            )
+          }
+        : entry)
+    }));
+  }
+
+  async function save(finalize) {
+    const decisions = attendance.entries.flatMap((entry) =>
+      entry.members
+        .filter((member) => member.present !== null)
+        .map((member) => ({
+          entryId: entry.entry,
+          memberId: member.user?._id || member.user,
+          present: member.present
+        }))
+    );
+    setSubmitting(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api(`/api/events/${event._id}/attendance`, {
+        method: "PUT",
+        body: JSON.stringify({ decisions, finalize })
+      });
+      setSuccess(finalize ? "Attendance finalized and locked." : "Attendance decisions saved.");
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <article className="event-card">
+      <span className="event-code">{event.eventCode}</span>
+      <h3>{event.title}</h3>
+      <p><span>Registration closes</span><strong>{formatDate(event.closingTime)}</strong></p>
+      <Alert error={error} success={success} />
+      {loading ? <Loading /> : !attendance ? (
+        <button
+          className="button"
+          type="button"
+          disabled={submitting || !registrationClosed || !event.schedule?.venue}
+          onClick={open}
+        >
+          Open Attendance
+        </button>
+      ) : (
+        <>
+          <p><span>Session</span><strong>
+            Day {attendance.scheduleSnapshot.day} · {attendance.scheduleSnapshot.venueName} · {formatDate(attendance.scheduleSnapshot.startsAt)}
+          </strong></p>
+          <p><span>Status</span><strong>{attendance.finalizedAt ? "Final" : "In progress"}</strong></p>
+          {attendance.entries.map((entry) => (
+            <div className="attendance-entry" key={entry.entry}>
+              <strong>{entry.teamName || "Workshop entry"}</strong>
+              {entry.members.map((member) => {
+                const memberId = member.user?._id || member.user;
+                return (
+                  <label key={memberId}>
+                    {member.user?.name || member.user?.email || String(memberId)}
+                    <select
+                      disabled={Boolean(attendance.finalizedAt)}
+                      value={member.present === null ? "" : member.present ? "present" : "absent"}
+                      onChange={(change) => setDecision(
+                        entry.entry,
+                        memberId,
+                        change.target.value === ""
+                          ? null
+                          : change.target.value === "present"
+                      )}
+                    >
+                      <option value="">Choose</option>
+                      <option value="present">Present</option>
+                      <option value="absent">Absent</option>
+                    </select>
+                  </label>
+                );
+              })}
+            </div>
+          ))}
+          {!attendance.finalizedAt && (
+            <div className="card-actions">
+              <button className="button secondary-button" type="button" disabled={submitting} onClick={() => save(false)}>Save Attendance</button>
+              <button className="button" type="button" disabled={submitting} onClick={() => save(true)}>Finalize Attendance</button>
+            </div>
+          )}
+        </>
+      )}
+    </article>
+  );
+}
+
+function OrganizerCompetitionResults() {
+  const [events, setEvents] = useState([]);
+  const [published, setPublished] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await api("/api/events/my-events");
+      const competitions = result.events.filter((event) =>
+        event.format === "Competition" && event.isPublished && !event.cancelledAt
+      );
+      const versions = await Promise.all(competitions.map(async (event) => {
+        const data = await api(`/api/competitions/${event._id}/results/versions`);
+        return [event._id, data.versions];
+      }));
+      setEvents(competitions);
+      setPublished(Object.fromEntries(versions));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function publish(event) {
+    setSubmitting(true);
+    setError("");
+    setSuccess("");
+    try {
+      const result = await api(`/api/competitions/${event._id}/publish`, {
+        method: "POST",
+        body: "{}"
+      });
+      setSuccess(`Results published as version ${result.ranking.version}.`);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div>
+      <div className="section-heading"><h2>Competition Results</h2></div>
+      <Alert error={error} success={success} />
+      {loading ? <Loading /> : events.length === 0 ? (
+        <EmptyState text="No published competitions are available." />
+      ) : (
+        <div className="card-grid">
+          {events.map((event) => {
+            const versions = published[event._id] || [];
+            return (
+              <article className="event-card" key={event._id}>
+                <span className="event-code">{event.eventCode}</span>
+                <h3>{event.title}</h3>
+                {versions.length ? (
+                  <>
+                    <p><span>Latest version</span><strong>{versions[0].version}</strong></p>
+                    <Link to="/results">Browse published results</Link>
+                  </>
+                ) : (
+                  <button className="button" type="button" disabled={submitting} onClick={() => publish(event)}>
+                    Publish Results
+                  </button>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function JudgeDashboard() {
+  const [competitions, setCompetitions] = useState([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [workspace, setWorkspace] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function loadAssignments() {
+    setError("");
+    try {
+      const result = await api("/api/competitions/judge/assignments");
+      setCompetitions(result.competitions);
+      setSelectedId((current) =>
+        result.competitions.some((event) => String(event._id) === String(current))
+          ? current
+          : result.competitions[0]?._id || ""
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadAssignments(); }, []);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setWorkspace(null);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    api(`/api/competitions/${selectedId}/judging`)
+      .then((result) => active && setWorkspace(result))
+      .catch((err) => active && setError(err.message))
+      .finally(() => active && setLoading(false));
+    return () => { active = false; };
+  }, [selectedId]);
+
+  async function refreshWorkspace() {
+    await loadAssignments();
+    if (!selectedId) return;
+    try {
+      setWorkspace(await api(`/api/competitions/${selectedId}/judging`));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  return (
+    <section>
+      <div className="page-heading">
+        <div><span className="eyebrow">Judge area</span><h1>Judge Dashboard</h1></div>
+      </div>
+      <Alert error={error} />
+      {loading && competitions.length === 0 ? <Loading /> : competitions.length === 0 ? (
+        <EmptyState text="No competitions are assigned to your judge account." />
+      ) : (
+        <>
+          <label>
+            Assigned competition
+            <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+              {competitions.map((event) => (
+                <option value={event._id} key={event._id}>{event.eventCode} · {event.title}</option>
+              ))}
+            </select>
+          </label>
+          {loading ? <Loading /> : workspace && (
+            <>
+              <article className="event-card">
+                <h2>{workspace.event.title}</h2>
+                <p><span>Session</span><strong>
+                  Day {workspace.event.schedule.day} · {workspace.event.schedule.venue?.name || "Venue"} · {formatDate(workspace.event.schedule.startsAt)}
+                </strong></p>
+                <p><span>Attendance</span><strong>{workspace.attendanceFinalized ? "Finalized" : "Not finalized"}</strong></p>
+              </article>
+              {!workspace.attendanceFinalized ? (
+                <EmptyState text="Evaluation opens after attendance is finalized." />
+              ) : workspace.resultsPublished ? (
+                <EmptyState text="Results are published; evaluation edits are locked." />
+              ) : workspace.eligibleTeams.length === 0 ? (
+                <EmptyState text="No teams have qualified for scoring." />
+              ) : (
+                <div className="card-grid">
+                  {workspace.eligibleTeams.map((team) => (
+                    <JudgeEvaluationForm
+                      key={team.entryId}
+                      eventId={selectedId}
+                      team={team}
+                      onUpdated={refreshWorkspace}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function JudgeEvaluationForm({ eventId, team, onUpdated }) {
+  const lastSubmission = team.ownEvaluation?.submissions?.at(-1);
+  const source = team.ownEvaluation?.draft || lastSubmission || {};
+  const [scores, setScores] = useState({
+    design: source.design ?? "",
+    execution: source.execution ?? "",
+    impact: source.impact ?? ""
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  function updateScore(criterion, value) {
+    setScores((current) => ({ ...current, [criterion]: value }));
+  }
+
+  async function submit(isDraft) {
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
+    try {
+      const normalized = Object.fromEntries(
+        Object.entries(scores)
+          .filter(([, value]) => value !== "")
+          .map(([criterion, value]) => [criterion, Number(value)])
+      );
+      await api(`/api/competitions/${eventId}/entries/${team.entryId}/${isDraft ? "draft" : "submission"}`, {
+        method: "PUT",
+        body: JSON.stringify(isDraft
+          ? { scores: normalized }
+          : { scores: normalized, requestId: crypto.randomUUID() })
+      });
+      setSuccess(isDraft ? "Private draft saved." : "Evaluation submitted.");
+      await onUpdated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <article className="event-card">
+      <h3>{team.teamName}</h3>
+      <p><span>Roster submitted</span><strong>{formatDate(team.submittedAt)}</strong></p>
+      {lastSubmission && (
+        <p><span>Your submitted versions</span><strong>{team.ownEvaluation.submissions.length}</strong></p>
+      )}
+      <Alert error={error} success={success} />
+      <div className="form-grid">
+        {["design", "execution", "impact"].map((criterion) => (
+          <label key={criterion}>
+            {criterion[0].toUpperCase() + criterion.slice(1)} (0–100)
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              value={scores[criterion]}
+              onChange={(event) => updateScore(criterion, event.target.value)}
+            />
+          </label>
+        ))}
+      </div>
+      <div className="card-actions">
+        <button className="button secondary-button" type="button" disabled={submitting} onClick={() => submit(true)}>Save Draft</button>
+        <button className="button" type="button" disabled={submitting} onClick={() => submit(false)}>Submit Scores</button>
+      </div>
+    </article>
+  );
+}
+
+function PublicResults() {
+  const [events, setEvents] = useState([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [versions, setVersions] = useState([]);
+  const [selectedVersion, setSelectedVersion] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api("/api/events")
+      .then((data) => {
+        if (!active) return;
+        const competitions = data.events.filter((event) =>
+          event.format === "Competition" && event.isPublished && !event.cancelledAt
+        );
+        setEvents(competitions);
+        setSelectedId(competitions[0]?._id || "");
+      })
+      .catch((err) => active && setError(err.message))
+      .finally(() => active && setLoading(false));
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setVersions([]);
+      setResult(null);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setError("");
+    api(`/api/competitions/${selectedId}/results/versions`)
+      .then(async (versionData) => {
+        if (!active) return;
+        setVersions(versionData.versions);
+        const latestVersion = versionData.versions[0];
+        if (!latestVersion) {
+          setSelectedVersion("");
+          setResult(null);
+          return;
+        }
+        const resultData = await api(`/api/competitions/${selectedId}/results?version=${latestVersion.version}`);
+        if (!active) return;
+        setSelectedVersion(String(resultData.version));
+        setResult(resultData);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setVersions([]);
+        setResult(null);
+        setError(err.message);
+      })
+      .finally(() => active && setLoading(false));
+    return () => { active = false; };
+  }, [selectedId]);
+
+  async function loadVersion(version) {
+    setSelectedVersion(version);
+    setLoading(true);
+    setError("");
+    try {
+      setResult(await api(`/api/competitions/${selectedId}/results?version=${version}`));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section>
+      <div className="page-heading"><div><span className="eyebrow">Public results</span><h1>Competition Rankings</h1></div></div>
+      <Alert error={error} />
+      {loading && events.length === 0 ? <Loading /> : events.length === 0 ? (
+        <EmptyState text="No published competitions are available." />
+      ) : (
+        <>
+          <div className="form-grid">
+            <label>
+              Competition
+              <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+                {events.map((event) => <option value={event._id} key={event._id}>{event.eventCode} · {event.title}</option>)}
+              </select>
+            </label>
+            {versions.length > 0 && (
+              <label>
+                Ranking version
+                <select value={selectedVersion} onChange={(event) => loadVersion(event.target.value)}>
+                  {versions.map((version) => (
+                    <option value={version.version} key={version.version}>Version {version.version} · {formatDate(version.publishedAt)}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          {loading ? <Loading /> : result ? (
+            <>
+              <p>{result.event.eventCode} · Version {result.version} · Published {formatDate(result.publishedAt)}</p>
+              {result.rankings.length === 0 ? <EmptyState text="No rankings have been published." /> : (
+                <div className="event-card">
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>Rank</th><th>Team</th><th>Design</th><th>Execution</th><th>Impact</th><th>Total</th></tr></thead>
+                      <tbody>
+                        {result.rankings.map((row) => (
+                          <tr key={row.entryId}>
+                            <td>{row.rank}</td><td>{row.teamName}</td>
+                            <td>{row.scores.design.toFixed(2)}</td>
+                            <td>{row.scores.execution.toFixed(2)}</td>
+                            <td>{row.scores.impact.toFixed(2)}</td>
+                            <td>{row.total.toFixed(2)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : !loading && <EmptyState text="Results have not been published for this competition." />}
+        </>
+      )}
+    </section>
+  );
+}
+
+function ScheduleEditor({ event, onSaved, onClose }) {
+  const [venues, setVenues] = useState([]);
+  const [judges, setJudges] = useState([]);
+  const [form, setForm] = useState({
+    day: event.schedule?.day || 1,
+    venueId: event.schedule?.venue?._id || event.schedule?.venue || "",
+    startsAt: toPakistanInput(event.schedule?.startsAt),
+    endsAt: toPakistanInput(event.schedule?.endsAt),
+    judgeIds: (event.schedule?.judges || []).map((judge) => String(judge._id || judge))
+  });
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const requests = [api("/api/venues")];
+    if (event.format === "Competition") requests.push(api("/api/judge/list"));
+    Promise.all(requests)
+      .then(([venueResult, judgeResult]) => {
+        if (!active) return;
+        setVenues(venueResult.venues);
+        setJudges(judgeResult?.judges || []);
+      })
+      .catch((err) => active && setError(err.message))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [event.format]);
+
+  async function save(eventSubmit) {
+    eventSubmit.preventDefault();
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
+    try {
+      const result = await api(`/api/events/${event._id}/schedule`, {
+        method: "PUT",
+        body: JSON.stringify({
+          day: Number(form.day),
+          venueId: form.venueId,
+          startsAt: `${form.startsAt}:00+05:00`,
+          endsAt: `${form.endsAt}:00+05:00`,
+          judgeIds: form.judgeIds,
+          expectedVersion: event.scheduleVersion || 0
+        })
+      });
+      setSuccess(`Schedule saved (version ${result.scheduleVersion}).`);
+      await onSaved();
+    } catch (err) {
+      const details = (err.conflicts || []).map((conflict) =>
+        `${conflict.type} conflict: ${conflict.eventCode}, day ${conflict.day}, ${formatDate(conflict.startsAt)}`
+      );
+      setError([err.message, ...details].join(" "));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="form-panel">
+      <div className="section-heading">
+        <h2>{event.schedule?.venue ? "Move" : "Schedule"} {event.eventCode}</h2>
+        <button className="button secondary-button" type="button" onClick={onClose}>Close</button>
+      </div>
+      <Alert error={error} success={success} />
+      {!event.isPublished ? (
+        <EmptyState text="Publish this event before assigning its festival session." />
+      ) : loading ? <Loading /> : (
+        <form className="form-grid" onSubmit={save}>
+          <label>
+            Festival day
+            <select value={form.day} onChange={(change) => setForm({ ...form, day: change.target.value })}>
+              <option value="1">Day 1</option>
+              <option value="2">Day 2</option>
+              <option value="3">Day 3</option>
+            </select>
+          </label>
+          <label>
+            Venue
+            <select value={form.venueId} onChange={(change) => setForm({ ...form, venueId: change.target.value })} required>
+              <option value="">Select a venue</option>
+              {venues.map((venue) => (
+                <option value={venue._id} key={venue._id}>
+                  {venue.code} — {venue.name} ({venue.seatCapacity} seats)
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>Starts at (PKT)<input type="datetime-local" value={form.startsAt} onChange={(change) => setForm({ ...form, startsAt: change.target.value })} required /></label>
+          <label>Ends at (PKT)<input type="datetime-local" value={form.endsAt} onChange={(change) => setForm({ ...form, endsAt: change.target.value })} required /></label>
+          {event.format === "Competition" && (
+            <label>
+              Assign exactly three judges
+              <select
+                multiple
+                value={form.judgeIds}
+                onChange={(change) => setForm({
+                  ...form,
+                  judgeIds: Array.from(change.target.selectedOptions, (option) => option.value)
+                })}
+                required
+              >
+                {judges.map((judge) => (
+                  <option value={judge._id} key={judge._id}>{judge.name} ({judge.email})</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button className="button form-submit" type="submit" disabled={submitting || !event.isPublished}>
+            {submitting ? "Saving..." : "Save Schedule"}
+          </button>
+        </form>
+      )}
+    </div>
   );
 }
 
@@ -1342,6 +2411,7 @@ function ManageEvents() {
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState(null);
   const [claims, setClaims] = useState(null);
+  const [schedulingEvent, setSchedulingEvent] = useState(null);
   const [withdrawalReasons, setWithdrawalReasons] = useState({});
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -1573,17 +2643,26 @@ function ManageEvents() {
                   <h3>{event.title}</h3>
                   <p><span>Format</span><strong>{event.format}</strong></p>
                   <p><span>Closing</span><strong>{formatDate(event.closingTime)}</strong></p>
-                  <div className="card-actions">
-                    <button className="button secondary-button" type="button" onClick={() => beginEdit(event)}>Edit</button>
-                    {event.isPublished ? (
-                      <button className="button danger-button" type="button" disabled={submitting} onClick={() => unpublishEvent(event)}>Unpublish</button>
-                    ) : (
-                      <button className="button" type="button" disabled={submitting} onClick={() => publishEvent(event)}>Publish</button>
-                    )}
-                  </div>
+                  {event.cancelledAt ? (
+                    <p><span>Cancellation</span><strong>{event.cancellationReason}</strong></p>
+                  ) : (
+                    <div className="card-actions">
+                      <button className="button secondary-button" type="button" onClick={() => beginEdit(event)}>Edit</button>
+                      {event.isPublished ? (
+                        <button className="button danger-button" type="button" disabled={submitting} onClick={() => unpublishEvent(event)}>Unpublish</button>
+                      ) : (
+                        <button className="button" type="button" disabled={submitting} onClick={() => publishEvent(event)}>Publish</button>
+                      )}
+                    </div>
+                  )}
                   <button className="button secondary-button" type="button" onClick={() => inspectRegistrations(event)}>
                     Inspect Registrations
                   </button>
+                  {!event.cancelledAt && !event.attendanceOpenedAt && (
+                    <button className="button secondary-button" type="button" onClick={() => setSchedulingEvent(event)}>
+                      {event.schedule?.venue ? "Move Session" : "Assign Session"}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -1683,6 +2762,16 @@ function ManageEvents() {
             </table>
           </div>
         </div>
+      )}
+      {schedulingEvent && (
+        <ScheduleEditor
+          event={schedulingEvent}
+          onClose={() => setSchedulingEvent(null)}
+          onSaved={async () => {
+            await load(search);
+            setSchedulingEvent(null);
+          }}
+        />
       )}
     </section>
   );
@@ -1793,6 +2882,9 @@ function AdminDashboard() {
             ))}
           </div>
           <AdminEventManagement onUpdated={load} />
+          <AdminVenues />
+          <AdminFinance />
+          <AdminAppeals />
         </>
       ) : <EmptyState text="Admin dashboard is not available." />}
       <div className="admin-panels">
@@ -1860,6 +2952,28 @@ function AdminEventManagement({ onUpdated }) {
         body: "{}"
       });
       setSuccess(`${action} successful.`);
+      await load();
+      await onUpdated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function cancelPublishedEvent(event) {
+    const reason = window.prompt(`Why are you cancelling ${event.eventCode}?`)?.trim();
+    if (!reason) return;
+    if (!window.confirm(`Cancel ${event.eventCode}? This cannot be undone.`)) return;
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
+    try {
+      await api(`/api/events/${event._id}/cancel`, {
+        method: "PUT",
+        body: JSON.stringify({ reason })
+      });
+      setSuccess("Event cancelled.");
       await load();
       await onUpdated();
     } catch (err) {
@@ -1948,14 +3062,25 @@ function AdminEventManagement({ onUpdated }) {
               <p><span>Organizer</span><strong>{event.organizer?.name || "Unknown"}</strong></p>
               <p><span>Format</span><strong>{event.format}</strong></p>
               <p><span>Closing</span><strong>{formatDate(event.closingTime)}</strong></p>
-              <div className="card-actions">
-                <button className="button secondary-button" type="button" onClick={() => beginEdit(event)}>Edit</button>
-                {event.isPublished ? (
-                  <button className="button danger-button" type="button" disabled={submitting} onClick={() => runAction(event, "Unpublish")}>Unpublish</button>
-                ) : (
-                  <button className="button" type="button" disabled={submitting} onClick={() => runAction(event, "Publish")}>Publish</button>
-                )}
-              </div>
+              {event.cancelledAt ? (
+                <p><span>Cancellation</span><strong>{event.cancellationReason}</strong></p>
+              ) : (
+                <>
+                  <div className="card-actions">
+                    <button className="button secondary-button" type="button" onClick={() => beginEdit(event)}>Edit</button>
+                    {event.isPublished ? (
+                      <button className="button danger-button" type="button" disabled={submitting} onClick={() => runAction(event, "Unpublish")}>Unpublish</button>
+                    ) : (
+                      <button className="button" type="button" disabled={submitting} onClick={() => runAction(event, "Publish")}>Publish</button>
+                    )}
+                  </div>
+                  {event.isPublished && (
+                    <button className="button danger-button" type="button" disabled={submitting} onClick={() => cancelPublishedEvent(event)}>
+                      Cancel Event
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           ))}
         </div>
@@ -1982,6 +3107,514 @@ function AdminEventManagement({ onUpdated }) {
           </form>
         </div>
       )}
+    </div>
+  );
+}
+
+function AdminVenues() {
+  const emptyForm = { code: "", name: "", seatCapacity: 1 };
+  const [venues, setVenues] = useState([]);
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await api("/api/venues");
+      setVenues(result.venues);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  function edit(venue) {
+    setEditingId(venue._id);
+    setForm({
+      code: venue.code,
+      name: venue.name,
+      seatCapacity: venue.seatCapacity
+    });
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
+    try {
+      await api(editingId ? `/api/venues/${editingId}` : "/api/venues", {
+        method: editingId ? "PUT" : "POST",
+        body: JSON.stringify({
+          ...form,
+          code: form.code.trim(),
+          name: form.name.trim(),
+          seatCapacity: Number(form.seatCapacity)
+        })
+      });
+      setForm(emptyForm);
+      setEditingId(null);
+      setSuccess(editingId ? "Venue updated." : "Venue created.");
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function remove(venue) {
+    if (!window.confirm(`Delete venue ${venue.code}?`)) return;
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
+    try {
+      await api(`/api/venues/${venue._id}`, { method: "DELETE" });
+      setSuccess("Venue deleted.");
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="admin-events-panel">
+      <div className="section-heading"><h2>Manage Venues</h2></div>
+      <Alert error={error} success={success} />
+      {loading ? <Loading /> : venues.length === 0 ? (
+        <EmptyState text="No venues have been configured." />
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Code</th><th>Name</th><th>Seats</th><th>Actions</th></tr></thead>
+            <tbody>
+              {venues.map((venue) => (
+                <tr key={venue._id}>
+                  <td>{venue.code}</td>
+                  <td>{venue.name}</td>
+                  <td>{venue.seatCapacity}</td>
+                  <td>
+                    <button className="button secondary-button" type="button" onClick={() => edit(venue)}>Edit</button>
+                    <button className="button danger-button" type="button" disabled={submitting} onClick={() => remove(venue)}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="form-panel">
+        <div className="section-heading"><h3>{editingId ? "Edit Venue" : "Add Venue"}</h3></div>
+        <form className="form-grid" onSubmit={save}>
+          <label>Venue code<input value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} required /></label>
+          <label>Venue name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label>
+          <label>Seat capacity<input type="number" min="1" step="1" value={form.seatCapacity} onChange={(event) => setForm({ ...form, seatCapacity: event.target.value })} required /></label>
+          <div className="form-actions">
+            <button className="button" type="submit" disabled={submitting}>{submitting ? "Saving..." : "Save Venue"}</button>
+            {editingId && <button className="button secondary-button" type="button" onClick={() => { setEditingId(null); setForm(emptyForm); }}>Cancel</button>}
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function AdminAppeals() {
+  const [appeals, setAppeals] = useState([]);
+  const [decisions, setDecisions] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await api("/api/competitions/appeals/pending");
+      setAppeals(result.appeals);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function decide(appeal) {
+    const form = decisions[appeal._id] || {};
+    if (!form.reason?.trim()) {
+      setError("A written decision reason is required.");
+      return;
+    }
+    if (!appeal.currentRankingVersion) {
+      setError("A current ranking is required before deciding this appeal.");
+      return;
+    }
+    if (Number(form.reviewedVersion) !== appeal.currentRankingVersion) {
+      setError("Review the current ranking version before deciding this appeal.");
+      return;
+    }
+    setSubmitting(true);
+    setError("");
+    setSuccess("");
+    try {
+      await api(`/api/competitions/appeals/${appeal._id}/decision`, {
+        method: "PUT",
+        body: JSON.stringify({
+          decision: form.decision || "rejected",
+          reason: form.reason.trim(),
+          certifiedScore: form.certifiedScore === "" ? undefined : Number(form.certifiedScore),
+          reviewedVersion: Number(form.reviewedVersion)
+        })
+      });
+      setSuccess("Appeal decision saved.");
+      await load();
+    } catch (err) {
+      setError(err.message);
+      await load();
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div>
+      <div className="section-heading"><h2>Competition Appeals</h2></div>
+      <Alert error={error} success={success} />
+      {loading ? <Loading /> : appeals.length === 0 ? (
+        <EmptyState text="No pending competition appeals." />
+      ) : (
+        <div className="card-grid">
+          {appeals.map((appeal) => {
+            const form = decisions[appeal._id] || {
+              decision: "rejected",
+              reason: "",
+              certifiedScore: "",
+              reviewedVersion: ""
+            };
+            const currentScore = appeal.currentTeam?.unrounded?.[appeal.criterion];
+            return (
+              <article className="event-card" key={appeal._id}>
+                <span className="event-code">{appeal.event.eventCode}</span>
+                <h3>{appeal.event.title} · {appeal.entry?.teamName || "Team"}</h3>
+                <p><span>Captain</span><strong>{appeal.captain?.name}</strong></p>
+                <p><span>Appealed criterion</span><strong>{appeal.criterion}</strong></p>
+                <p><span>Grounds</span><strong>{appeal.grounds}</strong></p>
+                <p><span>Current rank / score</span><strong>
+                  #{appeal.currentTeam?.rank ?? "-"} / {currentScore ?? "-"} (ranking version {appeal.currentRankingVersion ?? "-"})
+                </strong></p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={Number(form.reviewedVersion) === appeal.currentRankingVersion && Boolean(appeal.currentRankingVersion)}
+                    onChange={(event) => setDecisions({
+                      ...decisions,
+                      [appeal._id]: {
+                        ...form,
+                        reviewedVersion: event.target.checked
+                          ? appeal.currentRankingVersion
+                          : ""
+                      }
+                    })}
+                  />
+                  I reviewed the current ranking version
+                </label>
+                <label>
+                  Decision
+                  <select
+                    value={form.decision}
+                    onChange={(event) => setDecisions({
+                      ...decisions,
+                      [appeal._id]: { ...form, decision: event.target.value }
+                    })}
+                  >
+                    <option value="rejected">Reject</option>
+                    <option value="accepted">Accept</option>
+                  </select>
+                </label>
+                {form.decision === "accepted" && (
+                  <label>
+                    Certified whole score (different from current average)
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="1"
+                      value={form.certifiedScore}
+                      onChange={(event) => setDecisions({
+                        ...decisions,
+                        [appeal._id]: { ...form, certifiedScore: event.target.value }
+                      })}
+                    />
+                  </label>
+                )}
+                <label>
+                  Written decision reason
+                  <textarea
+                    value={form.reason}
+                    onChange={(event) => setDecisions({
+                      ...decisions,
+                      [appeal._id]: { ...form, reason: event.target.value }
+                    })}
+                    required
+                  />
+                </label>
+                <button className="button" type="button" disabled={submitting} onClick={() => decide(appeal)}>
+                  Save Decision
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AdminFinance() {
+  const [payments, setPayments] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [reasons, setReasons] = useState({});
+  const [entryId, setEntryId] = useState("");
+  const [paymentReference, setPaymentReference] = useState("");
+  const [history, setHistory] = useState(null);
+  const [refundAmount, setRefundAmount] = useState("");
+  const [transactionId, setTransactionId] = useState("");
+  const [reportEventId, setReportEventId] = useState("");
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const [paymentResult, eventResult] = await Promise.all([
+        api("/api/finance/admin/payments/pending"),
+        api("/api/events/admin/all")
+      ]);
+      setPayments(paymentResult.payments);
+      setEvents(eventResult.events);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function decide(payment, decision) {
+    const reason = reasons[payment._id]?.trim() || "";
+    if (decision === "reject" && !reason) {
+      setError("Enter a reason before rejecting a payment.");
+      return;
+    }
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
+    try {
+      await api(`/api/finance/admin/payments/${payment._id}/decision`, {
+        method: "PUT",
+        body: JSON.stringify({ decision, reason })
+      });
+      setSuccess(`Payment ${decision === "verify" ? "verified" : "rejected"}.`);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function findHistory(event) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+    if (!entryId.trim() && !paymentReference.trim()) {
+      setError("Enter an entry ID or payment reference.");
+      return;
+    }
+    try {
+      const params = new URLSearchParams(
+        entryId.trim()
+          ? { entryId: entryId.trim() }
+          : { reference: paymentReference.trim() }
+      );
+      const result = await api(`/api/finance/admin/history?${params}`);
+      setHistory(result);
+      if (!entryId.trim() && result.invoices[0]?.entry) {
+        setEntryId(String(result.invoices[0].entry));
+      }
+    } catch (err) {
+      setError(err.message);
+      setHistory(null);
+    }
+  }
+
+  async function payRefund(event) {
+    event.preventDefault();
+    if (!history?.invoices?.[0]) {
+      setError("Load a valid entry statement first.");
+      return;
+    }
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
+    try {
+      await api(`/api/finance/admin/entries/${encodeURIComponent(entryId.trim())}/refunds`, {
+        method: "POST",
+        body: JSON.stringify({
+          amount: Number(refundAmount),
+          transactionId: transactionId.trim()
+        })
+      });
+      setSuccess("Refund installment recorded.");
+      setRefundAmount("");
+      setTransactionId("");
+      await findHistory(new Event("submit"));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function loadReport(event) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+    const selectedEvent = events.find((item) => String(item._id) === reportEventId);
+    if (!selectedEvent?.organizer?._id) {
+      setError("Select an event with an assigned organizer.");
+      return;
+    }
+    try {
+      const params = new URLSearchParams({
+        eventId: selectedEvent._id,
+        organizerId: selectedEvent.organizer._id
+      });
+      setReport(await api(`/api/finance/admin/report?${params}`));
+    } catch (err) {
+      setError(err.message);
+      setReport(null);
+    }
+  }
+
+  const invoice = history?.invoices?.[0];
+  const refundDue = invoice
+    ? Math.max(0, invoice.refundEntitlement - invoice.refundsPaid)
+    : 0;
+
+  return (
+    <div className="admin-events-panel">
+      <div className="section-heading"><h2>Payments, Refunds and Reports</h2></div>
+      <Alert error={error} success={success} />
+      {loading ? <Loading /> : (
+        <div className="form-panel">
+          <h3>Pending payment submissions</h3>
+          {payments.length === 0 ? <EmptyState text="No payments are awaiting review." /> : (
+            <div className="card-grid">
+              {payments.map((payment) => (
+                <article className="event-card" key={payment._id}>
+                  <span className="event-code">{payment.entry?.event?.eventCode}</span>
+                  <h4>{payment.entry?.event?.title}</h4>
+                  <p><span>Entrant / captain</span><strong>{payment.entry?.captain?.name || payment.submittedBy?.name}</strong></p>
+                  <p><span>Reference</span><strong>{payment.reference}</strong></p>
+                  <p><span>Amount</span><strong>PKR {payment.amount}</strong></p>
+                  <label>
+                    Rejection reason (required to reject)
+                    <input
+                      value={reasons[payment._id] || ""}
+                      onChange={(event) => setReasons({ ...reasons, [payment._id]: event.target.value })}
+                    />
+                  </label>
+                  <div className="card-actions">
+                    <button className="button" type="button" disabled={submitting} onClick={() => decide(payment, "verify")}>Verify</button>
+                    <button className="button danger-button" type="button" disabled={submitting || !(reasons[payment._id] || "").trim()} onClick={() => decide(payment, "reject")}>Reject</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <div className="form-panel">
+        <h3>Refund installments and entry history</h3>
+        <form className="form-grid" onSubmit={findHistory}>
+          <label>Entry ID<input value={entryId} onChange={(event) => setEntryId(event.target.value)} /></label>
+          <label>Payment reference<input value={paymentReference} onChange={(event) => setPaymentReference(event.target.value)} /></label>
+          <button className="button" type="submit">Find statement</button>
+        </form>
+        {invoice && (
+          <>
+            <p>
+              Refund due: PKR {refundDue} · Paid: PKR {invoice.refundsPaid} · Entitlement: PKR {invoice.refundEntitlement}
+            </p>
+            <form className="form-grid" onSubmit={payRefund}>
+              <label>Installment amount<input type="number" min="1" max={refundDue} value={refundAmount} onChange={(event) => setRefundAmount(event.target.value)} required /></label>
+              <label>Unique transaction ID<input value={transactionId} onChange={(event) => setTransactionId(event.target.value)} required /></label>
+              <button className="button" type="submit" disabled={submitting || refundDue === 0}>Record refund</button>
+            </form>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Payment reference</th><th>Status</th><th>Prior state</th><th>Amount</th><th>Rejection reason</th></tr></thead>
+                <tbody>{history.payments.map((payment) => (
+                  <tr key={payment._id}>
+                    <td>{payment.reference}</td>
+                    <td>{payment.status}</td>
+                    <td>{payment.statusBeforeCancellation || "-"}</td>
+                    <td>PKR {payment.amount}</td>
+                    <td>{payment.rejectionReason || "-"}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+      <div className="form-panel">
+        <h3>Organizer and event report</h3>
+        <form className="form-grid" onSubmit={loadReport}>
+          <label>
+            Event
+            <select value={reportEventId} onChange={(event) => setReportEventId(event.target.value)} required>
+              <option value="">Select an event</option>
+              {events.map((item) => (
+                <option value={item._id} key={item._id}>
+                  {item.eventCode} — {item.title} ({item.organizer?.name || "No organizer"})
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="button" type="submit">Generate report</button>
+        </form>
+        {report && (
+          <div className="dashboard-summary">
+            {Object.entries(report.entries).map(([status, count]) => (
+              <div className="summary-card" key={status}><span>{status}</span><strong>{count}</strong></div>
+            ))}
+            <div className="summary-card"><span>Verified receipts</span><strong>PKR {report.verifiedReceipts}</strong></div>
+            <div className="summary-card"><span>Refunds paid</span><strong>PKR {report.refundsPaid}</strong></div>
+            <div className="summary-card"><span>Refunds outstanding</span><strong>PKR {report.refundsOutstanding}</strong></div>
+            <div className="summary-card"><span>Net retained</span><strong>PKR {report.netCashRetained}</strong></div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

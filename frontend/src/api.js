@@ -55,7 +55,9 @@ export async function api(path, options = {}) {
       window.dispatchEvent(new CustomEvent("auth:expired"));
     }
 
-    throw new Error(data.message || "Request failed.");
+    const error = new Error(data.message || "Request failed.");
+    if (Array.isArray(data.conflicts)) error.conflicts = data.conflicts;
+    throw error;
   }
 
   return data;

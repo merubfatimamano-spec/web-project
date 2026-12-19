@@ -2,6 +2,8 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import mongoose from "mongoose";
+import financeRoutes from "./routes/financeRoutes.js";
+import { backfillConfirmedInvoices } from "./services/financeService.js";
 
 import connectDB from "./config/db.js";
 import User from "./models/users.js";
@@ -15,6 +17,8 @@ import dashboardRoutes from "./routes/dashboardRoutes.js";
 import registrationRoutes from "./routes/registrationRoutes.js";
 import judgeRoutes from "./routes/judgeRoutes.js";
 import homeRoutes from "./routes/homeRoutes.js";
+import venueRoutes from "./routes/venueRoutes.js";
+import competitionRoutes from "./routes/competitionRoutes.js";
 
 dotenv.config();
 
@@ -49,6 +53,9 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/registrations", registrationRoutes);
 app.use("/api/judge", judgeRoutes);
 app.use("/api/home", homeRoutes);
+app.use("/api/venues", venueRoutes);
+app.use("/api/finance", financeRoutes);
+app.use("/api/competitions", competitionRoutes);
 
 // Home Route
 app.get("/", (req, res) => {
@@ -159,6 +166,10 @@ const startServer = async () => {
 
     await connectDB();
     await ensureBootstrapAccounts();
+    const invoiceBackfill = await backfillConfirmedInvoices();
+    if (invoiceBackfill.created > 0) {
+      console.log(`Created ${invoiceBackfill.created} invoices for existing confirmed entries.`);
+    }
     await listen(PORT);
     console.log(`Server running on port ${PORT}`);
   } catch (error) {

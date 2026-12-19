@@ -1,4 +1,4 @@
-import mongoose from "mongoose";
+import AuditLog from "../models/AuditLog.js";
 import Event from "../models/event.js";
 import Festival from "../models/festival.js";
 import Invitation from "../models/Invitation.js";
@@ -12,6 +12,14 @@ import {
   compareWaitingEntries,
   getDivisionRank
 } from "../utils/registrationRules.js";
+import { getParticipantSessionConflicts } from "../utils/scheduleConflicts.js";
+import { inTransaction } from "./transactionService.js";
+import {
+  ensureInvoiceForEntry,
+  voidInvoiceForWithdrawal
+} from "./financeService.js";
+
+export { inTransaction };
 
 const ACTIVE_STATUSES = ["confirmed", "waiting"];
 const CONFIRMED_ENTRY_LIMIT = 4;
@@ -23,22 +31,8 @@ export class RegistrationError extends Error {
   }
 }
 
-export async function inTransaction(work) {
-  const session = await mongoose.startSession();
-  let result;
-
-  try {
-    await session.withTransaction(async () => {
-      result = await work(session);
-    });
-    return result;
-  } finally {
-    await session.endSession();
-  }
-}
-
 const requireOpenEvent = (event, festivalClock) => {
-  if (!event || !event.isPublished) {
+  if (!event || !event.isPublished || event.cancelledAt) {
     throw new RegistrationError(404, "Published event not found.");
   }
   if (festivalClock < event.openingTime || festivalClock >= event.closingTime) {
@@ -182,6 +176,7 @@ const expireOtherReceivedInvitations = async (
 export async function settleWaitingLists(session, festivalClock) {
   const openEvents = await Event.find({
     isPublished: true,
+    cancelledAt: null,
     openingTime: { $lte: festivalClock },
     closingTime: { $gt: festivalClock }
   }).session(session);
@@ -209,8 +204,11 @@ export async function settleWaitingLists(session, festivalClock) {
       if (!canConfirmEntry(memberIds, confirmedCounts, CONFIRMED_ENTRY_LIMIT)) {
         continue;
       }
+      if ((await getParticipantSessionConflicts({ event, memberIds, session })).length) {
+        continue;
+      }
 
-      const confirmedAt = new Date();
+      const confirmedAt = festivalClock;
       const promoted = await Registration.findOneAndUpdate(
         { _id: entry._id, status: "waiting" },
         { $set: { status: "confirmed", confirmedAt } },
@@ -218,6 +216,20 @@ export async function settleWaitingLists(session, festivalClock) {
       );
       if (!promoted) continue;
 
+      await ensureInvoiceForEntry(promoted, event, session);
+      await AuditLog.create(
+        [{
+          actor: null,
+          actorRole: "system",
+          entityType: "registration",
+          entityId: promoted._id,
+          action: "waiting_entry_promoted",
+          festivalAt: festivalClock,
+          before: { status: "waiting", confirmedAt: null },
+          after: { status: "confirmed", confirmedAt }
+        }],
+        { session }
+      );
       occupancy++;
       for (const memberId of memberIds) {
         const key = String(memberId);
@@ -305,6 +317,15 @@ export async function createEntry({ user, eventId, teamId }) {
 
     const occupancy = await getConfirmedCount(event._id, session);
     const confirmedCounts = await getConfirmedCounts(memberIds, session);
+    const scheduleConflicts = occupancy < event.capacity
+      ? await getParticipantSessionConflicts({ event, memberIds, session })
+      : [];
+    if (scheduleConflicts.length) {
+      throw new RegistrationError(
+        409,
+        "A team member has another confirmed session at this time."
+      );
+    }
     const canConfirm =
       occupancy < event.capacity &&
       canConfirmEntry(memberIds, confirmedCounts, CONFIRMED_ENTRY_LIMIT);
@@ -330,10 +351,14 @@ export async function createEntry({ user, eventId, teamId }) {
       divisionAtSubmission: captain.academicDivision,
       divisionRank: getDivisionRank(captain.academicDivision),
       status: canConfirm ? "confirmed" : "waiting",
-      submittedAt: new Date(),
-      confirmedAt: canConfirm ? new Date() : null
+      submittedAt: festival.festivalClock,
+      confirmedAt: canConfirm ? festival.festivalClock : null
     });
     await entry.save({ session });
+
+    if (canConfirm) {
+      await ensureInvoiceForEntry(entry, event, session);
+    }
 
     if (team) {
       team.locked = true;
@@ -694,6 +719,15 @@ export async function withdrawEntry({ user, entryId, reason = "" }) {
 
     await lockEventQueue(event._id, session);
     await lockMemberAccounts(getMemberIds(entry), session);
+    if (entry.status === "confirmed") {
+      await voidInvoiceForWithdrawal({
+        entry,
+        event,
+        user,
+        festivalAt: festival.festivalClock,
+        session
+      });
+    }
     entry.status = "withdrawn";
     entry.withdrawalReason = reason.trim();
     await entry.save({ session });
@@ -715,6 +749,7 @@ export async function withdrawEntry({ user, entryId, reason = "" }) {
 export async function processClockAdvance(oldTime, newTime, session) {
   const closingEvents = await Event.find({
     isPublished: true,
+    cancelledAt: null,
     closingTime: { $gt: oldTime, $lte: newTime }
   })
     .sort({ closingTime: 1, eventCode: 1 })
