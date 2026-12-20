@@ -42,23 +42,3 @@ export const getEntryDecision = ({
 
   return { status: confirmed ? "confirmed" : "waiting", confirmed };
 };
-
-// A valid claim must be allowed to wait even when it cannot be confirmed yet.
-export const getEntryDecision = ({
-  occupancy,
-  capacity,
-  memberIds,
-  confirmedCounts,
-  hasScheduleConflict = false,
-  allowance = 4
-}) => {
-  const canConfirm =
-    occupancy < capacity &&
-    !hasScheduleConflict &&
-    canConfirmEntry(memberIds, confirmedCounts, allowance);
-
-  return {
-    status: canConfirm ? "confirmed" : "waiting",
-    confirmed: canConfirm
-  };
-};
