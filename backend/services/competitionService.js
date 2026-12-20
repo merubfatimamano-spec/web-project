@@ -686,6 +686,19 @@ export async function decideCompetitionAppeal({
       }
     }
 
+    if (decision === "rejected") {
+      await Notification.create(
+        [{
+          recipient: appeal.captain,
+          event: event._id,
+          entry: appeal.entry,
+          action: "Competition appeal rejected",
+          message: `${event.eventCode}: your appeal for ${appeal.criterion} was rejected. ${reason.trim()}`
+        }],
+        { session }
+      );
+    }
+
     await AuditLog.create(
       [{
         actor: user._id,
