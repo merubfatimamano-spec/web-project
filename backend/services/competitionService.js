@@ -145,8 +145,9 @@ export async function listAssignedCompetitions(user) {
   }).select("event entry submissions");
   const progress = new Map();
   for (const evaluation of evaluations) {
+    if (evaluation.submissions.length === 0) continue;
     const eventKey = String(evaluation.event);
-    progress.set(eventKey, (progress.get(eventKey) || 0) + evaluation.submissions.length);
+    progress.set(eventKey, (progress.get(eventKey) || 0) + 1);
   }
   return events.map((event) => ({
     ...event.toObject(),
