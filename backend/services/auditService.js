@@ -44,7 +44,7 @@ export const parsePage = (value) => {
   return Number.isInteger(page) && page >= 1 ? page : 1;
 };
 
-export async function readAuditTrail({ eventId, eventCode, action, entityType, actorRole, page }) {
+export async function readAuditTrail({ eventId, eventCode, action, entityType, actorRole, actorId, page }) {
   const filter = {};
 
   let resolvedEventId = eventId;
@@ -66,6 +66,12 @@ export async function readAuditTrail({ eventId, eventCode, action, entityType, a
   if (actorRole) {
     // "system" matches automated actions (no human actor).
     filter.actorRole = String(actorRole).trim().toLowerCase();
+  }
+  if (actorId) {
+    if (!mongoose.isValidObjectId(actorId)) {
+      throw new AuditError(400, "Invalid actor ID.");
+    }
+    filter.actor = actorId;
   }
 
   const currentPage = parsePage(page);
