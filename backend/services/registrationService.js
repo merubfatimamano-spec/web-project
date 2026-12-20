@@ -320,22 +320,12 @@ export async function createEntry({ user, eventId, teamId }) {
     const scheduleConflicts = occupancy < event.capacity
       ? await getParticipantSessionConflicts({ event, memberIds, session })
       : [];
-    if (scheduleConflicts.length) {
-      throw new RegistrationError(
-        409,
-        "A team member has another confirmed session at this time."
-      );
-    }
+    // A valid claim must be accepted into the queue even when a member's
+    // allowance or an existing scheduled session temporarily blocks confirmation.
     const canConfirm =
       occupancy < event.capacity &&
+      scheduleConflicts.length === 0 &&
       canConfirmEntry(memberIds, confirmedCounts, CONFIRMED_ENTRY_LIMIT);
-
-    if (occupancy < event.capacity && !canConfirm) {
-      throw new RegistrationError(
-        400,
-        "An entry cannot be confirmed because a member has reached the four-entry limit."
-      );
-    }
 
     const entry = new Registration({
       participant: captainId,
