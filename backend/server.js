@@ -19,6 +19,8 @@ import judgeRoutes from "./routes/judgeRoutes.js";
 import homeRoutes from "./routes/homeRoutes.js";
 import venueRoutes from "./routes/venueRoutes.js";
 import competitionRoutes from "./routes/competitionRoutes.js";
+import auditRoutes from "./routes/auditRoutes.js";
+import idempotency from "./middleware/idempotency.js";
 
 dotenv.config();
 
@@ -43,6 +45,9 @@ app.use(cors({
   }
 }));
 app.use(express.json());
+app.use("/api", (req, res, next) =>
+  req.path.startsWith("/auth") ? next() : idempotency(req, res, next)
+);
 
 // API Routes
 app.use("/api/auth", authRoutes);
@@ -56,6 +61,7 @@ app.use("/api/home", homeRoutes);
 app.use("/api/venues", venueRoutes);
 app.use("/api/finance", financeRoutes);
 app.use("/api/competitions", competitionRoutes);
+app.use("/api/audit", auditRoutes);
 
 // Home Route
 app.get("/", (req, res) => {

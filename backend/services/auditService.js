@@ -1,0 +1,104 @@
+import mongoose from "mongoose";
+import AuditLog from "../models/AuditLog.js";
+import Registration from "../models/Registration.js";
+import Invoice from "../models/Invoice.js";
+import PaymentSubmission from "../models/PaymentSubmission.js";
+import RefundInstallment from "../models/RefundInstallment.js";
+import CompetitionAppeal from "../models/CompetitionAppeal.js";
+import Event from "../models/event.js";
+import User from "../models/users.js";
+
+export class AuditError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const PAGE_SIZE = 25;
+
+// Audit rows point at the record that changed. To trace by event we collect the
+// ids of every record that belongs to that event (the event itself, its entries,
+// invoices, payments, installments and appeals).
+export async function collectEventEntityIds(eventId) {
+  const entries = await Registration.find({ event: eventId }).select("_id").lean();
+  const entryIds = entries.map((item) => item._id);
+  const [invoices, payments, installments, appeals] = await Promise.all([
+    Invoice.find({ event: eventId }).select("_id").lean(),
+    PaymentSubmission.find({ entry: { $in: entryIds } }).select("_id").lean(),
+    RefundInstallment.find({ entry: { $in: entryIds } }).select("_id").lean(),
+    CompetitionAppeal.find({ event: eventId }).select("_id").lean()
+  ]);
+  return [
+    eventId,
+    ...entryIds,
+    ...invoices.map((item) => item._id),
+    ...payments.map((item) => item._id),
+    ...installments.map((item) => item._id),
+    ...appeals.map((item) => item._id)
+  ];
+}
+
+export const parsePage = (value) => {
+  const page = Number(value ?? 1);
+  return Number.isInteger(page) && page >= 1 ? page : 1;
+};
+
+export async function readAuditTrail({ eventId, eventCode, action, entityType, actorRole, page }) {
+  const filter = {};
+
+  let resolvedEventId = eventId;
+  if (!resolvedEventId && eventCode) {
+    const event = await Event.findOne({
+      eventCode: String(eventCode).trim().toUpperCase()
+    }).select("_id");
+    if (!event) throw new AuditError(404, "No event has that code.");
+    resolvedEventId = event._id;
+  }
+  if (resolvedEventId) {
+    if (!mongoose.isValidObjectId(resolvedEventId)) {
+      throw new AuditError(400, "Invalid event ID.");
+    }
+    filter.entityId = { $in: await collectEventEntityIds(resolvedEventId) };
+  }
+  if (action) filter.action = String(action).trim();
+  if (entityType) filter.entityType = String(entityType).trim();
+  if (actorRole) {
+    // "system" matches automated actions (no human actor).
+    filter.actorRole = String(actorRole).trim().toLowerCase();
+  }
+
+  const currentPage = parsePage(page);
+  const [total, rows] = await Promise.all([
+    AuditLog.countDocuments(filter),
+    AuditLog.find(filter)
+      .sort({ festivalAt: -1, _id: -1 })
+      .skip((currentPage - 1) * PAGE_SIZE)
+      .limit(PAGE_SIZE)
+      .populate("actor", "name email role")
+      .lean()
+  ]);
+
+  const actions = await AuditLog.distinct("action");
+
+  return {
+    total,
+    page: currentPage,
+    pageSize: PAGE_SIZE,
+    totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    availableActions: actions.sort(),
+    entries: rows.map((row) => ({
+      id: row._id,
+      action: row.action,
+      entityType: row.entityType,
+      entityId: row.entityId,
+      festivalAt: row.festivalAt,
+      recordedAt: row.createdAt,
+      actor: row.actor
+        ? { id: row.actor._id, name: row.actor.name, email: row.actor.email, role: row.actor.role }
+        : { id: null, name: "System", email: null, role: "system" },
+      before: row.before,
+      after: row.after
+    }))
+  };
+}

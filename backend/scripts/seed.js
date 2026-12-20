@@ -14,6 +14,10 @@ const requiredVariables = [
   "SEED_ORGANIZER_TWO_PASSWORD",
   "SEED_JUDGE_EMAIL",
   "SEED_JUDGE_PASSWORD",
+  "SEED_JUDGE_TWO_EMAIL",
+  "SEED_JUDGE_TWO_PASSWORD",
+  "SEED_JUDGE_THREE_EMAIL",
+  "SEED_JUDGE_THREE_PASSWORD",
   "SEED_PARTICIPANT_EMAIL",
   "SEED_PARTICIPANT_PASSWORD",
   "SEED_CONFIRM"
@@ -32,6 +36,8 @@ const seedEmails = [
   process.env.SEED_ORGANIZER_ONE_EMAIL,
   process.env.SEED_ORGANIZER_TWO_EMAIL,
   process.env.SEED_JUDGE_EMAIL,
+  process.env.SEED_JUDGE_TWO_EMAIL,
+  process.env.SEED_JUDGE_THREE_EMAIL,
   process.env.SEED_PARTICIPANT_EMAIL
 ].map((email) => email.trim().toLowerCase());
 if (new Set(seedEmails).size !== seedEmails.length) {
@@ -104,9 +110,21 @@ const seed = async () => {
 
   await Promise.all([
     upsertUser({
-      name: "Festival Judge",
+      name: "Judge One",
       email: process.env.SEED_JUDGE_EMAIL,
       password: process.env.SEED_JUDGE_PASSWORD,
+      role: "judge"
+    }),
+    upsertUser({
+      name: "Judge Two",
+      email: process.env.SEED_JUDGE_TWO_EMAIL,
+      password: process.env.SEED_JUDGE_TWO_PASSWORD,
+      role: "judge"
+    }),
+    upsertUser({
+      name: "Judge Three",
+      email: process.env.SEED_JUDGE_THREE_EMAIL,
+      password: process.env.SEED_JUDGE_THREE_PASSWORD,
       role: "judge"
     }),
     upsertUser({
@@ -156,32 +174,43 @@ const seed = async () => {
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
   );
 
+  // Registration windows are placed relative to the stored clock. Every window
+  // closes before the first festival day (as the festival rules require), so the
+  // seed covers Closed, Open and Upcoming events while the clock stays seven days
+  // before the festival. Offsets are in hours from the clock.
+  const H = 60 * 60 * 1000;
+  const at = (offsetHours) => new Date(festivalClock.getTime() + offsetHours * H);
   const eventSeeds = [
-    { eventCode: "AI101", title: "Applied AI Workshop", format: "Workshop", organizer: organizerOne._id, opening: "09:00", closing: "10:00", capacity: 20, fee: 500 },
-    { eventCode: "ROBO1", title: "Robotics Lab", format: "Workshop", organizer: organizerOne._id, opening: "09:30", closing: "10:30", capacity: 18, fee: 700 },
-    { eventCode: "UX101", title: "Product Design Workshop", format: "Workshop", organizer: organizerTwo._id, opening: "09:00", closing: "10:00", capacity: 16, fee: 300 },
-    { eventCode: "HACK1", title: "Campus Hackathon", format: "Competition", organizer: organizerOne._id, opening: "10:00", closing: "12:00", capacity: 12, fee: 1000 },
-    { eventCode: "CYBER", title: "Cybersecurity Challenge", format: "Competition", organizer: organizerOne._id, opening: "12:00", closing: "14:00", capacity: 10, fee: 800 },
-    { eventCode: "DATA1", title: "Data Science Cup", format: "Competition", organizer: organizerTwo._id, opening: "10:30", closing: "12:30", capacity: 14, fee: 600 },
-    { eventCode: "PITCH1", title: "Innovation Pitch", format: "Competition", organizer: organizerTwo._id, opening: "13:00", closing: "15:00", capacity: 10, fee: 400 }
+    // Organizer One workshops: at most two windows overlap at any instant.
+    { eventCode: "AI101", title: "Applied AI Workshop", format: "Workshop", organizer: organizerOne._id, from: -144, to: -96, capacity: 20, fee: 500 },
+    { eventCode: "ROBO1", title: "Robotics Lab", format: "Workshop", organizer: organizerOne._id, from: -24, to: 72, capacity: 18, fee: 700 },
+    { eventCode: "CLOUD1", title: "Cloud Fundamentals Workshop", format: "Workshop", organizer: organizerOne._id, from: 24, to: 96, capacity: 16, fee: 450 },
+    // Organizer Two workshops
+    { eventCode: "UX101", title: "Product Design Workshop", format: "Workshop", organizer: organizerTwo._id, from: -48, to: 48, capacity: 16, fee: 300 },
+    { eventCode: "WEB101", title: "Modern Web Workshop", format: "Workshop", organizer: organizerTwo._id, from: 72, to: 120, capacity: 14, fee: 0 },
+    // Competitions
+    { eventCode: "HACK1", title: "Campus Hackathon", format: "Competition", organizer: organizerOne._id, from: -36, to: 60, capacity: 12, fee: 1000 },
+    { eventCode: "CYBER", title: "Cybersecurity Challenge", format: "Competition", organizer: organizerOne._id, from: -120, to: -72, capacity: 10, fee: 800 },
+    { eventCode: "DATA1", title: "Data Science Cup", format: "Competition", organizer: organizerTwo._id, from: -12, to: 84, capacity: 14, fee: 600 },
+    { eventCode: "PITCH1", title: "Innovation Pitch", format: "Competition", organizer: organizerTwo._id, from: 36, to: 108, capacity: 10, fee: 400 }
   ];
 
   for (const seedEvent of eventSeeds) {
-    const { opening, closing, ...event } = seedEvent;
+    const { from, to, ...event } = seedEvent;
     await Event.findOneAndUpdate(
       { eventCode: event.eventCode },
       {
         ...event,
         description: `${event.title} at the University Technology Festival.`,
-        openingTime: atPakistanTime(firstDateString, opening),
-        closingTime: atPakistanTime(firstDateString, closing),
+        openingTime: at(from),
+        closingTime: at(to),
         isPublished: true
       },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
     );
   }
 
-  console.log("Seed complete: five accounts, seven published events, and a pre-festival clock.");
+  console.log("Seed complete: admin, two organizers, three judges, one participant, nine published events (Closed, Open and Upcoming) and a clock seven days before the festival. Events are left unscheduled.");
 };
 
 seed()

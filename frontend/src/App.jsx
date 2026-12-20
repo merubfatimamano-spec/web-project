@@ -168,6 +168,7 @@ export default function App() {
             <>
               <Link to="/admin/dashboard" onClick={closeMenu}>Admin Dashboard</Link>
               <Link to="/users" onClick={closeMenu}>Users</Link>
+              <Link to="/admin/audit" onClick={closeMenu}>Audit Trail</Link>
             </>
           )}
           {user?.role === "judge" && (
@@ -224,6 +225,10 @@ export default function App() {
           <Route
             path="/users"
             element={<Protected roles={["admin"]} user={user}><Users /></Protected>}
+          />
+          <Route
+            path="/admin/audit"
+            element={<Protected roles={["admin"]} user={user}><AuditTrail /></Protected>}
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -3616,6 +3621,129 @@ function AdminFinance() {
         )}
       </div>
     </div>
+  );
+}
+
+function AuditTrail() {
+  const [events, setEvents] = useState([]);
+  const [filters, setFilters] = useState({ eventId: "", action: "", actorRole: "" });
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api("/api/events/admin/all")
+      .then((result) => setEvents(result.events || []))
+      .catch((err) => setError(err.message));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    const params = new URLSearchParams({ page: String(page) });
+    if (filters.eventId) params.set("eventId", filters.eventId);
+    if (filters.action) params.set("action", filters.action);
+    if (filters.actorRole) params.set("actorRole", filters.actorRole);
+    api(`/api/audit?${params}`)
+      .then((result) => {
+        if (active) setData(result);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [filters, page]);
+
+  function updateFilter(name, value) {
+    setFilters({ ...filters, [name]: value });
+    setPage(1);
+  }
+
+  return (
+    <section>
+      <h1>Audit Trail</h1>
+      <p>Allocations, payments, cancellations and rulings, with the actor, festival time and values before and after.</p>
+      <Alert error={error} />
+      <div className="filters">
+        <label>
+          Event
+          <select value={filters.eventId} onChange={(event) => updateFilter("eventId", event.target.value)}>
+            <option value="">All events</option>
+            {events.map((event) => (
+              <option key={event._id} value={event._id}>{event.eventCode} - {event.title}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Action
+          <select value={filters.action} onChange={(event) => updateFilter("action", event.target.value)}>
+            <option value="">All actions</option>
+            {(data?.availableActions || []).map((action) => (
+              <option key={action} value={action}>{action}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Actor
+          <select value={filters.actorRole} onChange={(event) => updateFilter("actorRole", event.target.value)}>
+            <option value="">Everyone</option>
+            <option value="system">System</option>
+            <option value="admin">Admin</option>
+            <option value="organizer">Organizer</option>
+            <option value="judge">Judge</option>
+            <option value="participant">Participant</option>
+          </select>
+        </label>
+        <button type="button" onClick={() => { setFilters({ eventId: "", action: "", actorRole: "" }); setPage(1); }}>
+          Clear Filters
+        </button>
+      </div>
+
+      {loading ? <Loading /> : (
+        <>
+          <p>{data?.total ?? 0} records</p>
+          {data?.entries.length === 0 && <p>No audit records match these filters.</p>}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Festival time</th>
+                  <th>Action</th>
+                  <th>Record</th>
+                  <th>Actor</th>
+                  <th>Before</th>
+                  <th>After</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data?.entries || []).map((entry) => (
+                  <tr key={entry.id}>
+                    <td>{formatDate(entry.festivalAt)}</td>
+                    <td>{entry.action}</td>
+                    <td>{entry.entityType}</td>
+                    <td>{entry.actor.name}{entry.actor.role !== "system" ? ` (${entry.actor.role})` : ""}</td>
+                    <td><pre className="audit-json">{JSON.stringify(entry.before, null, 1) ?? "-"}</pre></td>
+                    <td><pre className="audit-json">{JSON.stringify(entry.after, null, 1) ?? "-"}</pre></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="pagination">
+            <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+            <span>Page {data?.page || 1} of {data?.totalPages || 1}</span>
+            <button type="button" disabled={page >= (data?.totalPages || 1)} onClick={() => setPage(page + 1)}>Next</button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

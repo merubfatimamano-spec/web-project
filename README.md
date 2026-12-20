@@ -177,6 +177,16 @@ The Express API is mounted at `/api`. Protected endpoints require `Authorization
 | `GET` / `PUT` | `/api/registrations/notifications` and `/api/registrations/notifications/:notificationId/read` | Participant | List notifications and mark one as read. |
 | `PUT` | `/api/registrations/notifications/read-all` | Participant | Mark all notifications as read. |
 
+### Audit trail and safe retries
+
+| Method | Endpoint | Permission | Purpose / important input |
+|---|---|---|---|
+| `GET` | `/api/audit` | Admin | Trace allocations, payments, cancellations and rulings. Query: `eventId` or `eventCode`, `action`, `entityType`, `actorRole` (`system` for automated actions), `page`. Each row has the actor (automated actions show `System`), festival time, and `before` / `after` values. Event filtering also covers the event's entries, invoices, payments, refund installments and appeals. |
+
+**Idempotency.** Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` (except `/api/auth`) accepts an `Idempotency-Key` header (8 to 128 characters). The first request runs and its response is stored. An identical retry with the same key, for example after a lost response, returns the stored response with `Idempotency-Replayed: true` and does not repeat any financial, allocation or notification effect. The same key sent for a different method, path or body is rejected with `409`. A retry that arrives while the first is still running gets `409` with `Retry-After`. Server errors (5xx) are not stored, so they can be retried. The React client sends one key per action and resends it if the network drops. Refund installments additionally reject a reused `transactionId` for a different operation.
+
+**Scheduling status.** Event responses include `schedulingStatus` (`scheduled` or `unscheduled`). A published event awaiting allocation stays open for registration and is reported as `unscheduled`.
+
 ### Attendance, finance, and competition results
 
 | Method | Endpoint | Permission | Purpose / important input |

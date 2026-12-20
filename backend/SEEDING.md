@@ -10,9 +10,9 @@ For a deployed backend, configure the same variables in the backend host's priva
 
 ## Seed data
 
-Run this only against an isolated development or grading database. The script upserts five accounts and seven published events, then configures the clock exactly seven days before the first festival day. This honors the chosen pre-festival seed state; no event is open at that clock time.
+Run this only against an isolated development or grading database. The script upserts seven accounts (administrator, two organizers, three judges, one participant) and nine published events, then configures the clock exactly seven days before the first festival day. Registration windows are placed around that clock and all close before the first festival day, so the catalog contains Closed, Open and Upcoming events of both formats (Closed: AI101, CYBER; Open: ROBO1, UX101, HACK1, DATA1; Upcoming: CLOUD1, WEB101, PITCH1). Events are left unscheduled; the organizer allocates a venue and session.
 
-Set `MONGO_URI`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_ORGANIZER_ONE_EMAIL`, `SEED_ORGANIZER_ONE_PASSWORD`, `SEED_ORGANIZER_TWO_EMAIL`, `SEED_ORGANIZER_TWO_PASSWORD`, `SEED_JUDGE_EMAIL`, `SEED_JUDGE_PASSWORD`, `SEED_PARTICIPANT_EMAIL`, and `SEED_PARTICIPANT_PASSWORD` in the shell. Optionally set `SEED_PARTICIPANT_UNIVERSITY` and `SEED_FIRST_DATE` (`YYYY-MM-DD`). Confirm the target database by setting `SEED_CONFIRM` to `I understand this updates the target database`.
+Set `MONGO_URI`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_ORGANIZER_ONE_EMAIL`, `SEED_ORGANIZER_ONE_PASSWORD`, `SEED_ORGANIZER_TWO_EMAIL`, `SEED_ORGANIZER_TWO_PASSWORD`, `SEED_JUDGE_EMAIL`, `SEED_JUDGE_PASSWORD`, `SEED_JUDGE_TWO_EMAIL`, `SEED_JUDGE_TWO_PASSWORD`, `SEED_JUDGE_THREE_EMAIL`, `SEED_JUDGE_THREE_PASSWORD`, `SEED_PARTICIPANT_EMAIL`, and `SEED_PARTICIPANT_PASSWORD` in the shell. Optionally set `SEED_PARTICIPANT_UNIVERSITY` and `SEED_FIRST_DATE` (`YYYY-MM-DD`). Confirm the target database by setting `SEED_CONFIRM` to `I understand this updates the target database`.
 
 From `backend/`, run:
 

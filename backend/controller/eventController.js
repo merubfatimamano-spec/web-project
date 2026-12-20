@@ -89,6 +89,7 @@ const getPublicEvent = (event) => {
   const result = event.toObject();
   const venue = result.schedule?.venue;
   result.isScheduled = Boolean(venue);
+  result.schedulingStatus = venue ? "scheduled" : "unscheduled";
   result.schedule = venue
     ? {
         day: result.schedule.day,
@@ -457,6 +458,7 @@ export const getMyEvents = async (req, res) => {
 
     const result = events.map((event) => ({
       ...event.toObject(),
+      schedulingStatus: event.schedule?.venue ? "scheduled" : "unscheduled",
       state: event.cancelledAt
         ? "Cancelled"
         : event.isPublished
@@ -486,6 +488,7 @@ export const getAllEventsForAdmin = async (req, res) => {
 
     const result = events.map((event) => ({
       ...event.toObject(),
+      schedulingStatus: event.schedule?.venue ? "scheduled" : "unscheduled",
       state: event.cancelledAt
         ? "Cancelled"
         : event.isPublished && festival?.isConfigured

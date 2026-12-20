@@ -1210,3 +1210,13 @@ label {
     min-height: 58px;
   }
 }
+
+.audit-json {
+  margin: 0;
+  max-width: 260px;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
