@@ -466,6 +466,16 @@ export async function inviteTeamMember({ user, teamId, email }) {
     }).session(session);
     if (activeEntry) throw new RegistrationError(409, "This participant already has an active entry.");
 
+    const existingInvitation = await Invitation.findOne({
+      event: event._id,
+      team: team._id,
+      recipient: recipient._id,
+      status: "pending"
+    }).session(session);
+    if (existingInvitation) {
+      throw new RegistrationError(409, "An outstanding invitation already exists for this participant.");
+    }
+
     const invitation = new Invitation({
       event: event._id,
       team: team._id,
@@ -700,8 +710,8 @@ export async function withdrawEntry({ user, entryId, reason = "" }) {
     if (!ACTIVE_STATUSES.includes(entry.status)) {
       return { entry, alreadyWithdrawn: true };
     }
-    if (!reason.trim()) {
-      throw new RegistrationError(400, "A withdrawal reason is required.");
+    if (isEventManager && !reason.trim()) {
+      throw new RegistrationError(400, "An event owner must provide a withdrawal reason.");
     }
     if (festival.festivalClock >= event.closingTime) {
       throw new RegistrationError(400, "Entries cannot be withdrawn after registration closes.");
