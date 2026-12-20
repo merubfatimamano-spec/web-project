@@ -28,6 +28,10 @@ const invitationSchema = new mongoose.Schema(
       lowercase: true,
       trim: true
     },
+    festivalAt: {
+      type: Date,
+      default: null
+    },
     status: {
       type: String,
       enum: ["pending", "accepted", "declined", "revoked", "expired"],
