@@ -26,3 +26,23 @@ export const compareEventsForPromotion = (left, right) =>
 
 export const canConfirmEntry = (memberIds, confirmedCounts, allowance = 4) =>
   memberIds.every((memberId) => (confirmedCounts.get(String(memberId)) || 0) < allowance);
+
+// A valid claim must be allowed to wait even when it cannot be confirmed yet.
+export const getEntryDecision = ({
+  occupancy,
+  capacity,
+  memberIds,
+  confirmedCounts,
+  hasScheduleConflict = false,
+  allowance = 4
+}) => {
+  const canConfirm =
+    occupancy < capacity &&
+    !hasScheduleConflict &&
+    canConfirmEntry(memberIds, confirmedCounts, allowance);
+
+  return {
+    status: canConfirm ? "confirmed" : "waiting",
+    confirmed: canConfirm
+  };
+};
