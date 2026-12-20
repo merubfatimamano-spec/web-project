@@ -478,7 +478,6 @@ export async function inviteTeamMember({ user, teamId, email }) {
 
     const existingInvitation = await Invitation.findOne({
       event: event._id,
-      team: team._id,
       recipient: recipient._id,
       status: "pending"
     }).session(session);
@@ -615,7 +614,7 @@ export async function revokeInvitation({ user, invitationId }) {
     requireOpenEvent(event, festival.festivalClock);
 
     invitation.status = "revoked";
-    invitation.resolvedAt = new Date();
+    invitation.resolvedAt = festival.festivalClock;
     await invitation.save({ session });
     await createNotifications(
       [invitation.recipient],
