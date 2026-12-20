@@ -82,15 +82,6 @@ const migrateLegacyRegistrations = async () => {
     Object.keys(index.key).join(",") === "participant,event"
   );
   if (legacyIndex) await collection.dropIndex(legacyIndex.name);
-  const invitationIndexes = await Invitation.collection.indexes();
-  const obsoleteInvitationIndex = invitationIndexes.find((index) =>
-    index.unique &&
-    Object.keys(index.key).join(",") === "team,recipient"
-  );
-  if (obsoleteInvitationIndex) {
-    await Invitation.collection.dropIndex(obsoleteInvitationIndex.name);
-  }
-
   const duplicatePendingInvitation = await Invitation.collection.aggregate([
     { $match: { status: "pending" } },
     {
@@ -104,6 +95,15 @@ const migrateLegacyRegistrations = async () => {
   ]).toArray();
   if (duplicatePendingInvitation.length > 0) {
     throw new Error("Pending invitations contain duplicate event/recipient pairs; resolve them before index migration.");
+  }
+
+  const invitationIndexes = await Invitation.collection.indexes();
+  const obsoleteInvitationIndex = invitationIndexes.find((index) =>
+    index.unique &&
+    Object.keys(index.key).join(",") === "team,recipient"
+  );
+  if (obsoleteInvitationIndex) {
+    await Invitation.collection.dropIndex(obsoleteInvitationIndex.name);
   }
 
   await Registration.createIndexes();
