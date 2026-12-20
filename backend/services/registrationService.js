@@ -678,7 +678,6 @@ export async function changeTeamMembership({ user, teamId, action, memberId }) {
     const previousMembers = [...team.members];
     team.members = team.members.filter((id) => String(id) !== String(user._id));
     await team.save({ session });
-    await expireOtherReceivedInvitations(event, [user._id], null, session);
     await createNotifications(
       previousMembers,
       {
@@ -702,12 +701,12 @@ export async function withdrawEntry({ user, entryId, reason = "" }) {
     if (!festival?.isConfigured) throw new RegistrationError(400, "Festival is not configured.");
     if (!event) throw new RegistrationError(404, "Event not found.");
 
-    const isEventManager = user.role === "organizer" || user.role === "admin";
+    const isEventManager = user.role === "organizer";
+    if (user.role === "admin") {
+      throw new RegistrationError(403, "Administrators cancel events; only the event owner may withdraw an individual entry.");
+    }
     if (isEventManager) {
-      if (
-        user.role === "organizer" &&
-        String(event.organizer) !== String(user._id)
-      ) {
+      if (String(event.organizer) !== String(user._id)) {
         throw new RegistrationError(403, "You may only withdraw entries from your own events.");
       }
     } else if (entry.registrationType === "Workshop") {
