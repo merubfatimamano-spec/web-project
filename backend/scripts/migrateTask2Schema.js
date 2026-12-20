@@ -11,7 +11,7 @@ import User from "../models/users.js";
 import { getDivisionRank } from "../utils/registrationRules.js";
 
 if (!process.env.MONGO_URI) {
-  throw new Error("MONGO_URI must be set; this script does not load .env files.");
+  throw new Error("MONGO_URI must be set in backend/.env or the process environment.");
 }
 
 const migrateLegacyRegistrations = async () => {
@@ -82,6 +82,30 @@ const migrateLegacyRegistrations = async () => {
     Object.keys(index.key).join(",") === "participant,event"
   );
   if (legacyIndex) await collection.dropIndex(legacyIndex.name);
+  const invitationIndexes = await Invitation.collection.indexes();
+  const obsoleteInvitationIndex = invitationIndexes.find((index) =>
+    index.unique &&
+    Object.keys(index.key).join(",") === "team,recipient"
+  );
+  if (obsoleteInvitationIndex) {
+    await Invitation.collection.dropIndex(obsoleteInvitationIndex.name);
+  }
+
+  const duplicatePendingInvitation = await Invitation.collection.aggregate([
+    { $match: { status: "pending" } },
+    {
+      $group: {
+        _id: { event: "$event", recipient: "$recipient" },
+        count: { $sum: 1 }
+      }
+    },
+    { $match: { count: { $gt: 1 } } },
+    { $limit: 1 }
+  ]).toArray();
+  if (duplicatePendingInvitation.length > 0) {
+    throw new Error("Pending invitations contain duplicate event/recipient pairs; resolve them before index migration.");
+  }
+
   await Registration.createIndexes();
   await Team.createIndexes();
   await Invitation.createIndexes();
