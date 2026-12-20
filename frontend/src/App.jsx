@@ -888,11 +888,7 @@ function ParticipantDashboard() {
   useEffect(() => { load(); }, []);
 
   async function withdraw(entry) {
-    const reason = withdrawalReasons[entry._id]?.trim();
-    if (!reason) {
-      setError("A withdrawal reason is required.");
-      return;
-    }
+    const reason = (withdrawalReasons[entry._id] || "").trim();
     setSubmitting(true);
     setError("");
     try {
@@ -1045,17 +1041,17 @@ function ParticipantDashboard() {
                       String(item.captain?._id) === String(dashboard.participant?._id)) && (
                       <>
                       <label>
-                        Withdrawal reason
+                        Withdrawal reason (optional)
                         <input
                           value={withdrawalReasons[item._id] || ""}
                           onChange={(event) => setWithdrawalReasons({ ...withdrawalReasons, [item._id]: event.target.value })}
-                          placeholder="Required"
+                          placeholder="Optional note"
                         />
                       </label>
                       <button
                         className="button danger-button"
                         type="button"
-                        disabled={submitting || !(withdrawalReasons[item._id] || "").trim()}
+                        disabled={submitting}
                         onClick={() => withdraw(item)}
                       >
                         Withdraw
