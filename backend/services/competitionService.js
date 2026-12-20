@@ -142,11 +142,12 @@ export async function listAssignedCompetitions(user) {
   const evaluations = await CompetitionEvaluation.find({
     event: { $in: events.map((event) => event._id) },
     judge: user._id
-  }).select("event submissions");
-  const progress = new Map(evaluations.map((evaluation) => [
-    String(evaluation.event),
-    evaluation.submissions.length
-  ]));
+  }).select("event entry submissions");
+  const progress = new Map();
+  for (const evaluation of evaluations) {
+    const eventKey = String(evaluation.event);
+    progress.set(eventKey, (progress.get(eventKey) || 0) + evaluation.submissions.length);
+  }
   return events.map((event) => ({
     ...event.toObject(),
     ownSubmissionCount: progress.get(String(event._id)) || 0
