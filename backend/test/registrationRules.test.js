@@ -5,7 +5,8 @@ import {
   canConfirmEntry,
   compareEventsForPromotion,
   compareWaitingEntries,
-  getDivisionRank
+  getDivisionRank,
+  getEntryDecision
 } from "../utils/registrationRules.js";
 
 test("division order is A, C, then B", () => {
@@ -39,4 +40,41 @@ test("vacancy settlement prioritizes later closing events then ascending code", 
 test("an entry is blocked when any member already has four confirmations", () => {
   assert.equal(canConfirmEntry(["one", "two"], new Map([["one", 3], ["two", 4]])), false);
   assert.equal(canConfirmEntry(["one", "two"], new Map([["one", 3], ["two", 3]])), true);
+});
+
+test("a valid entry joins the waiting list when a member has reached the allowance", () => {
+  assert.deepEqual(
+    getEntryDecision({
+      occupancy: 1,
+      capacity: 3,
+      memberIds: ["one", "two"],
+      confirmedCounts: new Map([["one", 3], ["two", 4]])
+    }),
+    { status: "waiting", confirmed: false }
+  );
+});
+
+test("a schedule conflict blocks confirmation but not a waiting-list claim", () => {
+  assert.deepEqual(
+    getEntryDecision({
+      occupancy: 0,
+      capacity: 3,
+      memberIds: ["one"],
+      confirmedCounts: new Map([["one", 0]]),
+      hasScheduleConflict: true
+    }),
+    { status: "waiting", confirmed: false }
+  );
+});
+
+test("an eligible entry confirms when capacity and allowance are available", () => {
+  assert.deepEqual(
+    getEntryDecision({
+      occupancy: 1,
+      capacity: 3,
+      memberIds: ["one", "two"],
+      confirmedCounts: new Map([["one", 2], ["two", 3]])
+    }),
+    { status: "confirmed", confirmed: true }
+  );
 });
