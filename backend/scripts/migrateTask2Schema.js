@@ -1,11 +1,17 @@
+import dotenv from "dotenv";
 import mongoose from "mongoose";
+
+dotenv.config();
 import Event from "../models/event.js";
 import Registration from "../models/Registration.js";
+import Team from "../models/Team.js";
+import Invitation from "../models/Invitation.js";
+import Notification from "../models/Notification.js";
 import User from "../models/users.js";
 import { getDivisionRank } from "../utils/registrationRules.js";
 
 if (!process.env.MONGO_URI) {
-  throw new Error("MONGO_URI must be set; this script does not load .env files.");
+  throw new Error("MONGO_URI must be set in backend/.env or the process environment.");
 }
 
 const migrateLegacyRegistrations = async () => {
@@ -76,8 +82,35 @@ const migrateLegacyRegistrations = async () => {
     Object.keys(index.key).join(",") === "participant,event"
   );
   if (legacyIndex) await collection.dropIndex(legacyIndex.name);
+  const duplicatePendingInvitation = await Invitation.collection.aggregate([
+    { $match: { status: "pending" } },
+    {
+      $group: {
+        _id: { event: "$event", recipient: "$recipient" },
+        count: { $sum: 1 }
+      }
+    },
+    { $match: { count: { $gt: 1 } } },
+    { $limit: 1 }
+  ]).toArray();
+  if (duplicatePendingInvitation.length > 0) {
+    throw new Error("Pending invitations contain duplicate event/recipient pairs; resolve them before index migration.");
+  }
+
+  const invitationIndexes = await Invitation.collection.indexes();
+  const obsoleteInvitationIndex = invitationIndexes.find((index) =>
+    index.unique &&
+    Object.keys(index.key).join(",") === "team,recipient"
+  );
+  if (obsoleteInvitationIndex) {
+    await Invitation.collection.dropIndex(obsoleteInvitationIndex.name);
+  }
+
   await Registration.createIndexes();
-  console.log(`Migrated ${legacyRecords.length} legacy registrations and refreshed registration indexes.`);
+  await Team.createIndexes();
+  await Invitation.createIndexes();
+  await Notification.createIndexes();
+  console.log(`Migrated ${legacyRecords.length} legacy registrations and refreshed Task 2 indexes.`);
 };
 
 migrateLegacyRegistrations()

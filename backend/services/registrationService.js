@@ -119,7 +119,13 @@ const getConfirmedCounts = async (memberIds, session) => {
   return counts;
 };
 
-const expireInvitations = async (filter, event, session, action = "Invitation expired") => {
+const expireInvitations = async (
+  filter,
+  event,
+  session,
+  action = "Invitation expired",
+  festivalAt = null
+) => {
   const invitations = await Invitation.find({
     ...filter,
     status: "pending"
@@ -128,13 +134,14 @@ const expireInvitations = async (filter, event, session, action = "Invitation ex
     .session(session);
   if (invitations.length === 0) return;
 
-  const now = new Date();
+  const clock = festivalAt || (await Festival.findOne().session(session))?.festivalClock;
+  if (!clock) throw new RegistrationError(400, "Festival clock is unavailable.");
   await Invitation.updateMany(
     {
       _id: { $in: invitations.map((invitation) => invitation._id) },
       status: "pending"
     },
-    { $set: { status: "expired", resolvedAt: now } },
+    { $set: { status: "expired", resolvedAt: clock } },
     { session }
   );
 
@@ -156,7 +163,8 @@ const expireOtherReceivedInvitations = async (
   event,
   memberIds,
   exceptInvitationId,
-  session
+  session,
+  festivalAt
 ) => {
   const filter = {
     event: event._id,
@@ -169,7 +177,8 @@ const expireOtherReceivedInvitations = async (
     filter,
     event,
     session,
-    "Invitation expired because you joined a team"
+    "Invitation expired because you joined a team",
+    festivalAt
   );
 };
 
@@ -320,22 +329,12 @@ export async function createEntry({ user, eventId, teamId }) {
     const scheduleConflicts = occupancy < event.capacity
       ? await getParticipantSessionConflicts({ event, memberIds, session })
       : [];
-    if (scheduleConflicts.length) {
-      throw new RegistrationError(
-        409,
-        "A team member has another confirmed session at this time."
-      );
-    }
+    // A valid claim must be accepted into the queue even when a member's
+    // allowance or an existing scheduled session temporarily blocks confirmation.
     const canConfirm =
       occupancy < event.capacity &&
+      scheduleConflicts.length === 0 &&
       canConfirmEntry(memberIds, confirmedCounts, CONFIRMED_ENTRY_LIMIT);
-
-    if (occupancy < event.capacity && !canConfirm) {
-      throw new RegistrationError(
-        400,
-        "An entry cannot be confirmed because a member has reached the four-entry limit."
-      );
-    }
 
     const entry = new Registration({
       participant: captainId,
@@ -367,11 +366,12 @@ export async function createEntry({ user, eventId, teamId }) {
         { event: event._id, team: team._id },
         event,
         session,
-        "Invitation expired because the team submitted an entry"
+        "Invitation expired because the team submitted an entry",
+        festival.festivalClock
       );
-      await expireOtherReceivedInvitations(event, memberIds, null, session);
+      await expireOtherReceivedInvitations(event, memberIds, null, session, festival.festivalClock);
     } else {
-      await expireOtherReceivedInvitations(event, memberIds, null, session);
+      await expireOtherReceivedInvitations(event, memberIds, null, session, festival.festivalClock);
     }
 
     await createEntryNotices(
@@ -431,7 +431,7 @@ export async function createTeam({ user, eventId, name }) {
       }],
       { session }
     );
-    await expireOtherReceivedInvitations(event, [user._id], null, session);
+    await expireOtherReceivedInvitations(event, [user._id], null, session, festival.festivalClock);
     return team;
   });
 }
@@ -476,12 +476,22 @@ export async function inviteTeamMember({ user, teamId, email }) {
     }).session(session);
     if (activeEntry) throw new RegistrationError(409, "This participant already has an active entry.");
 
+    const existingInvitation = await Invitation.findOne({
+      event: event._id,
+      recipient: recipient._id,
+      status: "pending"
+    }).session(session);
+    if (existingInvitation) {
+      throw new RegistrationError(409, "An outstanding invitation already exists for this participant.");
+    }
+
     const invitation = new Invitation({
       event: event._id,
       team: team._id,
       sender: user._id,
       recipient: recipient._id,
-      recipientEmail: recipient.email
+      recipientEmail: recipient.email,
+      festivalAt: festival.festivalClock
     });
     await invitation.save({ session });
     await createNotifications(
@@ -518,7 +528,7 @@ export async function respondToInvitation({ user, invitationId, decision }) {
 
     if (decision === "decline") {
       invitation.status = "declined";
-      invitation.resolvedAt = new Date();
+      invitation.resolvedAt = festival.festivalClock;
       await invitation.save({ session });
       await createNotifications(
         [invitation.sender],
@@ -562,13 +572,14 @@ export async function respondToInvitation({ user, invitationId, decision }) {
     if (!updatedTeam) throw new RegistrationError(409, "The team roster changed; please reload and try again.");
 
     invitation.status = "accepted";
-    invitation.resolvedAt = new Date();
+    invitation.resolvedAt = festival.festivalClock;
     await invitation.save({ session });
     await expireOtherReceivedInvitations(
       event,
       [user._id],
       invitation._id,
-      session
+      session,
+      festival.festivalClock
     );
     await createNotifications(
       [team.captain, user._id],
@@ -603,7 +614,7 @@ export async function revokeInvitation({ user, invitationId }) {
     requireOpenEvent(event, festival.festivalClock);
 
     invitation.status = "revoked";
-    invitation.resolvedAt = new Date();
+    invitation.resolvedAt = festival.festivalClock;
     await invitation.save({ session });
     await createNotifications(
       [invitation.recipient],
@@ -667,7 +678,6 @@ export async function changeTeamMembership({ user, teamId, action, memberId }) {
     const previousMembers = [...team.members];
     team.members = team.members.filter((id) => String(id) !== String(user._id));
     await team.save({ session });
-    await expireOtherReceivedInvitations(event, [user._id], null, session);
     await createNotifications(
       previousMembers,
       {
@@ -691,12 +701,12 @@ export async function withdrawEntry({ user, entryId, reason = "" }) {
     if (!festival?.isConfigured) throw new RegistrationError(400, "Festival is not configured.");
     if (!event) throw new RegistrationError(404, "Event not found.");
 
-    const isEventManager = user.role === "organizer" || user.role === "admin";
+    const isEventManager = user.role === "organizer";
+    if (user.role === "admin") {
+      throw new RegistrationError(403, "Administrators cancel events; only the event owner may withdraw an individual entry.");
+    }
     if (isEventManager) {
-      if (
-        user.role === "organizer" &&
-        String(event.organizer) !== String(user._id)
-      ) {
+      if (String(event.organizer) !== String(user._id)) {
         throw new RegistrationError(403, "You may only withdraw entries from your own events.");
       }
     } else if (entry.registrationType === "Workshop") {
@@ -710,8 +720,8 @@ export async function withdrawEntry({ user, entryId, reason = "" }) {
     if (!ACTIVE_STATUSES.includes(entry.status)) {
       return { entry, alreadyWithdrawn: true };
     }
-    if (!reason.trim()) {
-      throw new RegistrationError(400, "A withdrawal reason is required.");
+    if (isEventManager && !reason.trim()) {
+      throw new RegistrationError(400, "An event owner must provide a withdrawal reason.");
     }
     if (festival.festivalClock >= event.closingTime) {
       throw new RegistrationError(400, "Entries cannot be withdrawn after registration closes.");
@@ -788,7 +798,8 @@ export async function processClockAdvance(oldTime, newTime, session) {
       { event: event._id },
       event,
       session,
-      "Competition invitation expired"
+      "Competition invitation expired",
+      event.closingTime
     );
     await settleWaitingLists(session, event.closingTime);
   }
@@ -823,12 +834,33 @@ export async function getOrganizerEventClaims({ user, eventId }) {
     claims.map(async (entry) => {
       const blockedMembers = [];
       for (const member of entry.members) {
-        const confirmedEntries = await getMemberConfirmedCount(member.user._id);
+        const [confirmedEntries, scheduleConflicts] = await Promise.all([
+          getMemberConfirmedCount(member.user._id),
+          getParticipantSessionConflicts({
+            event,
+            memberIds: [member.user._id],
+            session: null
+          })
+        ]);
+        const reasons = [];
         if (confirmedEntries >= CONFIRMED_ENTRY_LIMIT) {
+          reasons.push("confirmed-entry-limit");
+        }
+        if (scheduleConflicts.length) {
+          reasons.push("schedule-conflict");
+        }
+        if (reasons.length) {
           blockedMembers.push({
             user: member.user,
             confirmedEntries,
-            limit: CONFIRMED_ENTRY_LIMIT
+            limit: CONFIRMED_ENTRY_LIMIT,
+            reasons,
+            conflictingEvents: scheduleConflicts.map((conflict) => ({
+              _id: conflict._id,
+              eventCode: conflict.eventCode,
+              title: conflict.title,
+              schedule: conflict.schedule
+            }))
           });
         }
       }

@@ -28,6 +28,10 @@ const invitationSchema = new mongoose.Schema(
       lowercase: true,
       trim: true
     },
+    festivalAt: {
+      type: Date,
+      default: null
+    },
     status: {
       type: String,
       enum: ["pending", "accepted", "declined", "revoked", "expired"],
@@ -42,8 +46,10 @@ const invitationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// One outstanding invitation per recipient for each competition,
+// regardless of which team sent it.
 invitationSchema.index(
-  { team: 1, recipient: 1 },
+  { event: 1, recipient: 1 },
   {
     unique: true,
     partialFilterExpression: { status: "pending" }

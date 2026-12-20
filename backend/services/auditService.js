@@ -7,6 +7,12 @@ import RefundInstallment from "../models/RefundInstallment.js";
 import CompetitionAppeal from "../models/CompetitionAppeal.js";
 import Event from "../models/event.js";
 import User from "../models/users.js";
+import Team from "../models/Team.js";
+import Invitation from "../models/Invitation.js";
+import Attendance from "../models/Attendance.js";
+import CompetitionEvaluation from "../models/CompetitionEvaluation.js";
+import RankingVersion from "../models/RankingVersion.js";
+import Venue from "../models/Venue.js";
 
 export class AuditError extends Error {
   constructor(status, message) {
@@ -21,21 +27,36 @@ const PAGE_SIZE = 25;
 // ids of every record that belongs to that event (the event itself, its entries,
 // invoices, payments, installments and appeals).
 export async function collectEventEntityIds(eventId) {
-  const entries = await Registration.find({ event: eventId }).select("_id").lean();
-  const entryIds = entries.map((item) => item._id);
-  const [invoices, payments, installments, appeals] = await Promise.all([
+  const [entries, teams, invitations, invoices, appeals, attendance, evaluations, rankings, event] = await Promise.all([
+    Registration.find({ event: eventId }).select("_id").lean(),
+    Team.find({ event: eventId }).select("_id").lean(),
+    Invitation.find({ event: eventId }).select("_id").lean(),
     Invoice.find({ event: eventId }).select("_id").lean(),
-    PaymentSubmission.find({ entry: { $in: entryIds } }).select("_id").lean(),
-    RefundInstallment.find({ entry: { $in: entryIds } }).select("_id").lean(),
-    CompetitionAppeal.find({ event: eventId }).select("_id").lean()
+    CompetitionAppeal.find({ event: eventId }).select("_id").lean(),
+    Attendance.find({ event: eventId }).select("_id").lean(),
+    CompetitionEvaluation.find({ event: eventId }).select("_id").lean(),
+    RankingVersion.find({ event: eventId }).select("_id").lean(),
+    Event.findById(eventId).select("schedule.venue").lean()
+  ]);
+  const entryIds = entries.map((item) => item._id);
+  const invoiceIds = invoices.map((item) => item._id);
+  const [payments, installments] = await Promise.all([
+    PaymentSubmission.find({ $or: [{ entry: { $in: entryIds } }, { invoice: { $in: invoiceIds } }] }).select("_id").lean(),
+    RefundInstallment.find({ $or: [{ entry: { $in: entryIds } }, { invoice: { $in: invoiceIds } }] }).select("_id").lean()
   ]);
   return [
     eventId,
+    ...(event?.schedule?.venue ? [event.schedule.venue] : []),
     ...entryIds,
-    ...invoices.map((item) => item._id),
+    ...teams.map((item) => item._id),
+    ...invitations.map((item) => item._id),
+    ...invoiceIds,
     ...payments.map((item) => item._id),
     ...installments.map((item) => item._id),
-    ...appeals.map((item) => item._id)
+    ...appeals.map((item) => item._id),
+    ...attendance.map((item) => item._id),
+    ...evaluations.map((item) => item._id),
+    ...rankings.map((item) => item._id)
   ];
 }
 
@@ -44,7 +65,7 @@ export const parsePage = (value) => {
   return Number.isInteger(page) && page >= 1 ? page : 1;
 };
 
-export async function readAuditTrail({ eventId, eventCode, action, entityType, actorRole, page }) {
+export async function readAuditTrail({ eventId, eventCode, action, entityType, actorRole, actorId, page }) {
   const filter = {};
 
   let resolvedEventId = eventId;
@@ -66,6 +87,12 @@ export async function readAuditTrail({ eventId, eventCode, action, entityType, a
   if (actorRole) {
     // "system" matches automated actions (no human actor).
     filter.actorRole = String(actorRole).trim().toLowerCase();
+  }
+  if (actorId) {
+    if (!mongoose.isValidObjectId(actorId)) {
+      throw new AuditError(400, "Invalid actor ID.");
+    }
+    filter.actor = actorId;
   }
 
   const currentPage = parsePage(page);

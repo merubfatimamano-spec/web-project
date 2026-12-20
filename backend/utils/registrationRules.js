@@ -26,3 +26,19 @@ export const compareEventsForPromotion = (left, right) =>
 
 export const canConfirmEntry = (memberIds, confirmedCounts, allowance = 4) =>
   memberIds.every((memberId) => (confirmedCounts.get(String(memberId)) || 0) < allowance);
+
+export const getEntryDecision = ({
+  occupancy,
+  capacity,
+  memberIds,
+  confirmedCounts,
+  hasScheduleConflict = false,
+  allowance = 4
+}) => {
+  const confirmed =
+    occupancy < capacity &&
+    !hasScheduleConflict &&
+    canConfirmEntry(memberIds, confirmedCounts, allowance);
+
+  return { status: confirmed ? "confirmed" : "waiting", confirmed };
+};

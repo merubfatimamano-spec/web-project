@@ -142,11 +142,13 @@ export async function listAssignedCompetitions(user) {
   const evaluations = await CompetitionEvaluation.find({
     event: { $in: events.map((event) => event._id) },
     judge: user._id
-  }).select("event submissions");
-  const progress = new Map(evaluations.map((evaluation) => [
-    String(evaluation.event),
-    evaluation.submissions.length
-  ]));
+  }).select("event entry submissions");
+  const progress = new Map();
+  for (const evaluation of evaluations) {
+    if (evaluation.submissions.length === 0) continue;
+    const eventKey = String(evaluation.event);
+    progress.set(eventKey, (progress.get(eventKey) || 0) + 1);
+  }
   return events.map((event) => ({
     ...event.toObject(),
     ownSubmissionCount: progress.get(String(event._id)) || 0
@@ -684,6 +686,19 @@ export async function decideCompetitionAppeal({
           { session }
         );
       }
+    }
+
+    if (decision === "rejected") {
+      await Notification.create(
+        [{
+          recipient: appeal.captain,
+          event: event._id,
+          entry: appeal.entry,
+          action: "Competition appeal rejected",
+          message: `${event.eventCode}: your appeal for ${appeal.criterion} was rejected. ${reason.trim()}`
+        }],
+        { session }
+      );
     }
 
     await AuditLog.create(

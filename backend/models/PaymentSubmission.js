@@ -43,7 +43,7 @@ const paymentSubmissionSchema = new mongoose.Schema(
     },
     statusBeforeCancellation: {
       type: String,
-      enum: ["pending", "verified", "rejected", null],
+      enum: ["pending", "verified", "rejected", "voided", null],
       default: null
     },
     submittedAt: {
