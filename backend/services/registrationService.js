@@ -119,7 +119,13 @@ const getConfirmedCounts = async (memberIds, session) => {
   return counts;
 };
 
-const expireInvitations = async (filter, event, session, action = "Invitation expired") => {
+const expireInvitations = async (
+  filter,
+  event,
+  session,
+  action = "Invitation expired",
+  festivalAt = null
+) => {
   const invitations = await Invitation.find({
     ...filter,
     status: "pending"
@@ -128,13 +134,14 @@ const expireInvitations = async (filter, event, session, action = "Invitation ex
     .session(session);
   if (invitations.length === 0) return;
 
-  const now = new Date();
+  const clock = festivalAt || (await Festival.findOne().session(session))?.festivalClock;
+  if (!clock) throw new RegistrationError(400, "Festival clock is unavailable.");
   await Invitation.updateMany(
     {
       _id: { $in: invitations.map((invitation) => invitation._id) },
       status: "pending"
     },
-    { $set: { status: "expired", resolvedAt: now } },
+    { $set: { status: "expired", resolvedAt: clock } },
     { session }
   );
 
@@ -156,7 +163,8 @@ const expireOtherReceivedInvitations = async (
   event,
   memberIds,
   exceptInvitationId,
-  session
+  session,
+  festivalAt
 ) => {
   const filter = {
     event: event._id,
@@ -169,7 +177,8 @@ const expireOtherReceivedInvitations = async (
     filter,
     event,
     session,
-    "Invitation expired because you joined a team"
+    "Invitation expired because you joined a team",
+    festivalAt
   );
 };
 
@@ -357,11 +366,12 @@ export async function createEntry({ user, eventId, teamId }) {
         { event: event._id, team: team._id },
         event,
         session,
-        "Invitation expired because the team submitted an entry"
+        "Invitation expired because the team submitted an entry",
+        festival.festivalClock
       );
-      await expireOtherReceivedInvitations(event, memberIds, null, session);
+      await expireOtherReceivedInvitations(event, memberIds, null, session, festival.festivalClock);
     } else {
-      await expireOtherReceivedInvitations(event, memberIds, null, session);
+      await expireOtherReceivedInvitations(event, memberIds, null, session, festival.festivalClock);
     }
 
     await createEntryNotices(
@@ -421,7 +431,7 @@ export async function createTeam({ user, eventId, name }) {
       }],
       { session }
     );
-    await expireOtherReceivedInvitations(event, [user._id], null, session);
+    await expireOtherReceivedInvitations(event, [user._id], null, session, festival.festivalClock);
     return team;
   });
 }
@@ -481,7 +491,8 @@ export async function inviteTeamMember({ user, teamId, email }) {
       team: team._id,
       sender: user._id,
       recipient: recipient._id,
-      recipientEmail: recipient.email
+      recipientEmail: recipient.email,
+      festivalAt: festival.festivalClock
     });
     await invitation.save({ session });
     await createNotifications(
@@ -518,7 +529,7 @@ export async function respondToInvitation({ user, invitationId, decision }) {
 
     if (decision === "decline") {
       invitation.status = "declined";
-      invitation.resolvedAt = new Date();
+      invitation.resolvedAt = festival.festivalClock;
       await invitation.save({ session });
       await createNotifications(
         [invitation.sender],
@@ -562,13 +573,14 @@ export async function respondToInvitation({ user, invitationId, decision }) {
     if (!updatedTeam) throw new RegistrationError(409, "The team roster changed; please reload and try again.");
 
     invitation.status = "accepted";
-    invitation.resolvedAt = new Date();
+    invitation.resolvedAt = festival.festivalClock;
     await invitation.save({ session });
     await expireOtherReceivedInvitations(
       event,
       [user._id],
       invitation._id,
-      session
+      session,
+      festival.festivalClock
     );
     await createNotifications(
       [team.captain, user._id],
@@ -788,7 +800,8 @@ export async function processClockAdvance(oldTime, newTime, session) {
       { event: event._id },
       event,
       session,
-      "Competition invitation expired"
+      "Competition invitation expired",
+      event.closingTime
     );
     await settleWaitingLists(session, event.closingTime);
   }
