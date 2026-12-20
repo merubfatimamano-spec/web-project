@@ -4,6 +4,9 @@ import mongoose from "mongoose";
 dotenv.config();
 import Event from "../models/event.js";
 import Registration from "../models/Registration.js";
+import Team from "../models/Team.js";
+import Invitation from "../models/Invitation.js";
+import Notification from "../models/Notification.js";
 import User from "../models/users.js";
 import { getDivisionRank } from "../utils/registrationRules.js";
 
@@ -80,7 +83,10 @@ const migrateLegacyRegistrations = async () => {
   );
   if (legacyIndex) await collection.dropIndex(legacyIndex.name);
   await Registration.createIndexes();
-  console.log(`Migrated ${legacyRecords.length} legacy registrations and refreshed registration indexes.`);
+  await Team.createIndexes();
+  await Invitation.createIndexes();
+  await Notification.createIndexes();
+  console.log(`Migrated ${legacyRecords.length} legacy registrations and refreshed Task 2 indexes.`);
 };
 
 migrateLegacyRegistrations()
