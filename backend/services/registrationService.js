@@ -834,12 +834,33 @@ export async function getOrganizerEventClaims({ user, eventId }) {
     claims.map(async (entry) => {
       const blockedMembers = [];
       for (const member of entry.members) {
-        const confirmedEntries = await getMemberConfirmedCount(member.user._id);
+        const [confirmedEntries, scheduleConflicts] = await Promise.all([
+          getMemberConfirmedCount(member.user._id),
+          getParticipantSessionConflicts({
+            event,
+            memberIds: [member.user._id],
+            session: null
+          })
+        ]);
+        const reasons = [];
         if (confirmedEntries >= CONFIRMED_ENTRY_LIMIT) {
+          reasons.push("confirmed-entry-limit");
+        }
+        if (scheduleConflicts.length) {
+          reasons.push("schedule-conflict");
+        }
+        if (reasons.length) {
           blockedMembers.push({
             user: member.user,
             confirmedEntries,
-            limit: CONFIRMED_ENTRY_LIMIT
+            limit: CONFIRMED_ENTRY_LIMIT,
+            reasons,
+            conflictingEvents: scheduleConflicts.map((conflict) => ({
+              _id: conflict._id,
+              eventCode: conflict.eventCode,
+              title: conflict.title,
+              schedule: conflict.schedule
+            }))
           });
         }
       }
