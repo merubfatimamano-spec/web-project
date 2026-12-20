@@ -1,4 +1,7 @@
+import dotenv from "dotenv";
 import mongoose from "mongoose";
+
+dotenv.config();
 import Event from "../models/event.js";
 import Registration from "../models/Registration.js";
 import User from "../models/users.js";
